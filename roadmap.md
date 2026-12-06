@@ -10,3 +10,4 @@
 - [x] Split FieldsApp into components; zoomBy; geo/window; api runtime/index
 - [x] /_design shows only app-used components; delete unused shadcn + deps
 - [x] Fold lib/geometry.ts into lib/geo.ts; drop parsePoint/pointText
+- [x] Complete component interaction and click-rule tests; verify final npm test (54 passing), production build, scenarios and phone reload/download

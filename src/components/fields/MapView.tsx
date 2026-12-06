@@ -4,6 +4,7 @@ import * as maplibregl from "maplibre-gl";
 import type { GeoJSONSource, Map as LibreMap } from "maplibre-gl";
 import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url";
 import type { MapHandle, MapProps } from "./map-types";
+export type { MapHandle } from "./map-types";
 import { ru, formatArea, formatDate } from "@/i18n/ru";
 import { polygonBounds } from "@/lib/geo";
 import type { ResultMeta } from "@/services/api/types";
