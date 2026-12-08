@@ -1,24 +1,14 @@
-# Pixel Perfect Match
+# fieldsr-demo: design sandbox
 
-Implement exactly the screenshot and nothing else
+«Поля по клику»: pick a point on the map and a season, get the field boundaries of the 10 km grid cell.
 
-This project was built with [Lovable](https://lovable.dev).
+This Lovable project holds a copy of the app's UI (`web/` of fieldsr-demo) inside Lovable's TanStack Start shell,
+with the whole backend mocked in the browser (`?scenario=` picks a case). The real app, its Worker and the runner
+live in the fieldsr-demo repository; designs from here are ported back there. See `AGENTS.md`.
 
-## Build with Lovable
-
-Continue developing this project in the [Lovable editor](https://lovable.dev/projects/ce5e765c-2dfc-49a4-b1bc-2dcab2d6a861).
-
-- **Ship faster**: describe what you want to build and Lovable handles the code.
-- **Stay in sync**: every change made in Lovable is committed straight to this repository.
-- **Full ownership**: this code is yours. Push to `main` on GitHub and your changes sync back into Lovable, ready for your next prompt.
-
-## Development
-
-Prefer working locally? You need Node.js and npm — [install with nvm](https://github.com/nvm-sh/nvm#installing-and-updating).
-
-```sh
-git clone <this-repository-url>
-cd <repository-name>
-npm i
-npm run dev
+```bash
+npm install
+npm run dev        # the app with the mock backend
+npm test           # unit tests
+npm run typecheck
 ```

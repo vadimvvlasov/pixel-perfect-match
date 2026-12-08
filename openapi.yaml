@@ -2,8 +2,8 @@ openapi: 3.1.0
 
 info:
   title: fieldsr-demo API
-  version: 1.0.0
-  summary: Field boundaries by click - jobs for a point and a date, computed by a runner on the owner's machine.
+  version: 1.4.0
+  summary: Field boundaries by click - jobs for a point and dates, computed by a runner on the owner's machine.
   description: |
     The contract between the UI (`web/`), the runner (`runner/runner.py`, `runner/fake_runner.py`) and the
     Cloudflare Worker (`worker/`). It is written by hand and is the source of truth: `worker/test/contract.test.ts`
@@ -14,6 +14,11 @@ info:
     - Dates are `YYYY-MM-DD`; timestamps are ISO 8601 strings in UTC.
     - JSON field names are `snake_case`. Nullable fields are always present with `null`.
     - Errors are `{ "error": "<message>" }`; the message is safe to show to people.
+
+    Two runners speak this protocol. The v1 runner (`fieldsr infer`) finds one scene near `Job.date` and stores
+    results keyed by (cell, scene date, model version); it polls `/api/runner/next` without `variants` and gets only
+    `fieldsr` jobs. The pipeline runner (`fieldsr pipeline`, variants `fieldsr`, `sen2sr-da`, `tci-da`) uses all
+    images of the job's interval and stores results keyed by (cell, variant, version, start, end) with a run log.
 
     Authentication (`AUTH_MODE` of the Worker):
     - `keys` (production): a person opens a personal link `GET /login?key=...` once and gets the session cookie
@@ -26,7 +31,7 @@ info:
     (and the other way round).
 
 servers:
-  - url: https://fieldsr-demo.afwa006.workers.dev
+  - url: https://app.field-map.workers.dev
     description: Production
   - url: http://localhost:8787
     description: Local `make dev` (AUTH_MODE=dev)
@@ -98,7 +103,13 @@ paths:
     get:
       tags: [people]
       operationId: getMe
-      summary: Who is signed in
+      summary: Who is signed in, and how many jobs they may run
+      description: |
+        `role` comes from the person's access key (`AUTH_MODE=keys`); people signed in otherwise are `member`s. A
+        `tester`'s key has an end (`expires_at`); after it every call answers 403 `access expired`. Limits: `tester`
+        `MAX_ACTIVE_JOBS_TESTER` (1) in progress and `MAX_JOBS_PER_DAY_TESTER` (5) per 24 hours; `member`
+        `MAX_ACTIVE_JOBS_PER_USER` (3) and `MAX_JOBS_PER_DAY_PER_USER` (20); `owner` the same jobs in progress and no
+        daily limit.
       responses:
         "200":
           description: The signed-in person.
@@ -113,10 +124,15 @@ paths:
       operationId: createJob
       summary: Ask for the fields around a point for a date interval (or one date)
       description: |
-        The runner finds the 10 km grid cell of the point and the clearest scene. Send `start` and `end` (at most
-        366 days apart); the older `date` alone still works and means `start = end = date`. Until the runner
-        understands intervals it searches near `start` (the job's `date`). A person has at most
-        `MAX_ACTIVE_JOBS_PER_USER` (3) jobs in progress and `MAX_JOBS_PER_DAY_PER_USER` (20) jobs per 24 hours.
+        The runner finds the 10 km grid cell of the point and computes its fields from the images of the interval.
+        Send `start` and `end` (at most 366 days apart), or one `date`: it is searched as `date ± 15` days (cut to
+        2017-01-01 .. today), and the job keeps `date` (the v1 runner searches one scene near it). Without
+        `variant` the job gets the Worker's `DEFAULT_VARIANT`. `bin_weeks` sets the pipeline's bin (the clearest date per
+        bin of whole weeks from the interval start; 0 = every clear date); without it fieldsr's default. A person has at most `max_active_jobs` jobs in progress
+        and `max_jobs_per_day` jobs per 24 hours (their role's limits, see `GET /api/me`). At most `MAX_QUEUED_JOBS`
+        (10) jobs of everyone wait for the runner (`queued`): the next is refused with 429 `the queue is full: at most N
+        jobs wait for the runner`. A job the runner has not taken within `QUEUE_TTL_HOURS` (24) becomes `failed` with
+        the message `not started within N hours` (checked whenever jobs are created, read or handed to the runner).
       requestBody:
         required: true
         content:
@@ -135,6 +151,7 @@ paths:
       tags: [people]
       operationId: listJobs
       summary: The signed-in person's last 20 jobs, newest first
+      description: Without the jobs they hid (`POST /api/jobs/hide`) and those whose result the owner deleted.
       responses:
         "200":
           description: Jobs.
@@ -162,6 +179,152 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
 
+  /api/jobs/{id}/cancel:
+    post:
+      tags: [people]
+      operationId: cancelJob
+      summary: Cancel one of the signed-in person's jobs that has not finished yet
+      description: |
+        The job becomes `cancelled` (message `cancelled by the user`) at once: it no longer counts as in progress, and
+        the runner's later reports on it answer 409. A queued job is never handed to the runner; a job the runner has
+        taken is stopped by it (it asks `GET /api/runner/jobs/{id}/cancelled` while fieldsr runs, about every 30 s,
+        plus up to a minute of KV propagation). Someone else's job answers 404, like a missing one.
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: The job, cancelled.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Job" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409":
+          description: "The job has already finished: `the job has already finished (<status>)`."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
+  /api/jobs/hide:
+    post:
+      tags: [people]
+      operationId: hideJobs
+      summary: Hide some of the signed-in person's jobs that ended without a result from their history
+      description: >-
+        Jobs of the signed-in person with one of the `ids` that ended without a result (`failed`, `no_scene`,
+        `cancelled`) and are not hidden yet are left out of `GET /api/jobs` from now on; `GET /api/jobs/{id}` still
+        answers, and they still count towards `max_jobs_per_day`. Ids of other jobs (someone else's, in progress,
+        done, missing, hidden already) are left out of the answer. `POST /api/jobs/restore` brings them back.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [ids]
+              properties:
+                ids: { type: array, minItems: 1, maxItems: 500, items: { type: integer, minimum: 1 } }
+      responses:
+        "200":
+          description: The jobs hidden now, by id.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [hidden]
+                properties:
+                  hidden: { type: array, items: { type: integer } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /api/jobs/restore:
+    post:
+      tags: [people]
+      operationId: restoreJobs
+      summary: Bring hidden jobs of the signed-in person back into their history (the «Вернуть» of the UI)
+      description: Ids that are not hidden jobs of the signed-in person are left out of the answer.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [ids]
+              properties:
+                ids: { type: array, minItems: 1, maxItems: 500, items: { type: integer, minimum: 1 } }
+      responses:
+        "200":
+          description: The jobs restored now, by id.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [restored]
+                properties:
+                  restored: { type: array, items: { type: integer } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /api/variants:
+    get:
+      tags: [people]
+      operationId: listVariants
+      summary: The variant catalog, with what the runner serves now
+      description: |
+        Every variant, in a fixed order, with a static title and description (until fieldsr can describe its variants,
+        request F9). `default` marks the Worker's `DEFAULT_VARIANT`, the variant of a job that names none. A variant is
+        `available` when the runner's last heartbeat is at most 12 minutes old and lists it (the runner sends one every
+        5 minutes and on start, and an empty one when it stops); else `unavailable_reason` says why. A job of an
+        unavailable variant is still queued: the runner takes it when it is back.
+      responses:
+        "200":
+          description: The catalog.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/VariantCatalog" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /api/version:
+    get:
+      tags: [people]
+      operationId: getVersion
+      summary: What is deployed
+      description: |
+        `commit`: the git commit `make deploy` built and deployed (`wrangler deploy --var APP_COMMIT:<sha>`);
+        `worker_version` and `deployed_at`: Cloudflare's id and upload time of the running version (the
+        `version_metadata` binding). Each is null when unknown: a deploy without `make deploy`, `wrangler dev`, tests.
+        The UI and the Worker are one deployment, so this is the version of both. `make smoke` compares `commit` with
+        the commit it deployed.
+      responses:
+        "200":
+          description: The deployed version.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AppVersion" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /api/health:
+    get:
+      tags: [people]
+      operationId: getHealth
+      summary: Whether the database and KV answer, and whether the runner is online
+      description: |
+        Behind the session like every `/api/*` route (`make smoke` signs in with `SMOKE_KEY`). `ok` when the
+        database (one `SELECT 1`) and KV (the runner's heartbeat, read uncached) both answer; `runner` is reported
+        but does not count: the runner may be off and jobs then wait in the queue (`online` as in `GET /api/variants`).
+      responses:
+        "200":
+          description: The database and KV answer.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Health" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "503":
+          description: The database or KV does not answer; the same body says which.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Health" }
+
   /api/results:
     get:
       tags: [people]
@@ -173,9 +336,119 @@ paths:
           required: true
           description: "`minx,miny,maxx,maxy` in degrees (EPSG:4326)."
           schema: { type: string, examples: ["-94,41,-93,42"] }
+        - name: variant
+          in: query
+          required: false
+          description: Only results of this variant.
+          schema: { $ref: "#/components/schemas/Variant" }
       responses:
         "200":
           description: At most 500 complete results.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/ResultMeta" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /api/catalog:
+    get:
+      tags: [people]
+      operationId: catalog
+      summary: Every computed cell (the catalogue), by cell id
+      description: >-
+        One entry per cell with a complete result, of every variant and interval. The UI places each cell in a
+        region of `regions.json` by the centre of its `bbox`; the Worker knows no regions.
+      responses:
+        "200":
+          description: At most 5000 cells.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/CatalogCell" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /api/results/delete:
+    post:
+      tags: [people]
+      operationId: deleteResults
+      summary: "The owner deletes results: by id, or every result of some cells"
+      description: |
+        Only the owner (role `owner`); anyone else gets 403. Complete results not deleted yet, with one of the `ids` or
+        of one of the `cells`, are deleted at once: hidden from `/api/results`, `/api/catalog`, `/api/cells/{cell}/results`,
+        `/api/results/{id}` (404), the history (`/api/jobs` leaves out jobs that brought one) and the runner's
+        `lookup`, so the cell can be computed again, which brings the result back (the runner uploads it again). They
+        can be restored (`/api/results/restore`) for 30 days; then a daily Cron Trigger deletes their files from KV.
+        Ids or cells that match nothing are left out of the answer.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              description: 1 to 500 ids and cells in all.
+              properties:
+                ids: { type: array, items: { type: integer, minimum: 1 } }
+                cells: { type: array, items: { type: string, pattern: "^[A-Za-z0-9_-]{1,32}$" } }
+      responses:
+        "200":
+          description: The results deleted now, by id.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [deleted]
+                properties:
+                  deleted: { type: array, items: { type: integer } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /api/results/restore:
+    post:
+      tags: [people]
+      operationId: restoreResults
+      summary: The owner restores deleted results (the «Вернуть» of the UI)
+      description: >-
+        Only the owner; anyone else gets 403. Deleted results with one of the `ids` whose files are not purged yet
+        (30 days after the delete) are back everywhere. Ids that match nothing are left out of the answer.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [ids]
+              properties:
+                ids: { type: array, minItems: 1, maxItems: 500, items: { type: integer, minimum: 1 } }
+      responses:
+        "200":
+          description: The results restored now, by id.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [restored]
+                properties:
+                  restored: { type: array, items: { type: integer } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /api/cells/{cell}/results:
+    get:
+      tags: [people]
+      operationId: cellResults
+      summary: Every complete result of one cell (to compare variants and intervals), newest first
+      parameters:
+        - name: cell
+          in: path
+          required: true
+          description: Grid cell id, e.g. `15TUH_9_9`.
+          schema: { type: string, pattern: "^[A-Za-z0-9_-]{1,32}$" }
+      responses:
+        "200":
+          description: At most 50 results, the newest first (by the end of the interval, then by creation).
           content:
             application/json:
               schema:
@@ -189,6 +462,7 @@ paths:
       tags: [people]
       operationId: getResult
       summary: One result's metadata
+      description: A result the owner deleted answers 404, like a missing one.
       parameters:
         - $ref: "#/components/parameters/Id"
       responses:
@@ -223,6 +497,65 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
 
+  /api/results/{id}/fields.gpkg:
+    get:
+      tags: [people]
+      operationId: getFieldsGpkg
+      summary: The fields of a result as a GeoPackage (layer `fields`, every column of fieldsr's GeoParquet)
+      description: Made by the runner from fieldsr's GeoParquet with GDAL (pyogrio); streamed from KV. Only results with `gpkg` in `formats`.
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: 'The GeoPackage, with `Content-Disposition: attachment; filename="fields-<id>.gpkg"`.'
+          headers:
+            Cache-Control: { schema: { type: string, const: "private, max-age=86400" } }
+          content:
+            application/geopackage+sqlite3:
+              schema: { type: string, format: binary }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { description: "No such result, or it has no GeoPackage (a v1 result, or one of an older runner).", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+
+  /api/results/{id}/fields.parquet:
+    get:
+      tags: [people]
+      operationId: getFieldsParquet
+      summary: The fields of a result as fieldsr wrote them (GeoParquet 1.1, fiboa, EPSG:4326)
+      description: >-
+        fieldsr's `{cell}.parquet` byte for byte: `id`, `area` (ha), `perimeter`, `edges`, `cell`, `variant`, `version`,
+        `n_images`, `determination_*` and the WKB `geometry` (fieldsr may add columns). Streamed from KV. Only results
+        with `parquet` in `formats`.
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: 'The GeoParquet, with `Content-Disposition: attachment; filename="fields-<id>.parquet"`.'
+          headers:
+            Cache-Control: { schema: { type: string, const: "private, max-age=86400" } }
+          content:
+            application/vnd.apache.parquet:
+              schema: { type: string, format: binary }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { description: "No such result, or it has no GeoParquet (a v1 result, or one of an older runner).", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+
+  /api/results/{id}/run:
+    get:
+      tags: [people]
+      operationId: getRunLog
+      summary: The run log of a pipeline result (its `{cell}.json`, streamed from KV)
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: The run log.
+          headers:
+            Cache-Control: { schema: { type: string, const: "private, max-age=86400" } }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RunLog" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { description: "No such result, or it has no run log (a v1 result).", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+
   /api/runner/recover:
     post:
       tags: [runner]
@@ -246,16 +579,47 @@ paths:
     get:
       tags: [runner]
       operationId: claimNextJob
-      summary: Claim the oldest queued job (it becomes `locating`)
-      description: When the queue is empty the Worker reads only a KV flag, so Neon can stay asleep.
+      summary: Claim the oldest queued job of the runner's variants (it becomes `locating`)
+      description: When no job of these variants is queued the Worker reads only KV flags, so Neon can stay asleep.
       security: [{ runnerToken: [] }, { accessJwt: [] }]
+      parameters:
+        - name: variants
+          in: query
+          required: false
+          description: The variants the runner computes, comma-separated. Without it only `fieldsr` (the v1 runner).
+          schema: { type: string, examples: ["fieldsr,sen2sr-da,tci-da"] }
       responses:
         "200":
-          description: The claimed job.
+          description: The claimed job. A pipeline runner passes `--bin-days 7 × bin_weeks` when `bin_weeks` is not null.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Job" }
-        "204": { description: The queue is empty. }
+        "204": { description: No job of these variants is queued. }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /api/runner/heartbeat:
+    post:
+      tags: [runner]
+      operationId: runnerHeartbeat
+      summary: The runner is alive and serves these variants
+      description: |
+        Sent on start, every 5 minutes (also while a job runs) and, with no variants, when the runner stops. The
+        Worker keeps the last one in KV (Workers Free: 1000 KV writes a day, so not every minute); `GET /api/variants`
+        reads it.
+      security: [{ runnerToken: [] }, { accessJwt: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/Heartbeat" }
+      responses:
+        "200":
+          description: Stored.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Ok" }
+        "400": { $ref: "#/components/responses/BadRequest" }
         "403": { $ref: "#/components/responses/Forbidden" }
 
   /api/runner/jobs/{id}/status:
@@ -285,20 +649,49 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
 
+  /api/runner/jobs/{id}/cancelled:
+    get:
+      tags: [runner]
+      operationId: isJobCancelled
+      summary: Whether the person cancelled a job the runner works on (the runner then stops fieldsr)
+      description: Read from KV only (key `cancel:<id>`, kept a day), so polling it during a run never wakes Neon.
+      security: [{ runnerToken: [] }, { accessJwt: [] }]
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: The answer.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [cancelled]
+                additionalProperties: false
+                properties:
+                  cancelled: { type: boolean }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
   /api/runner/lookup:
     get:
       tags: [runner]
       operationId: lookupResult
-      summary: A complete stored result for (cell, scene date, model version), to skip the model
+      summary: A complete stored result with this key, to skip the model
+      description: |
+        The key of a v1 result is `cell`, `scene_date`, `model`; of a pipeline result `cell`, `variant`, `model`,
+        `start_date`, `end_date`. The job's `bin_weeks` is in the pipeline's version (`model`), not a key of its own.
       security: [{ runnerToken: [] }, { accessJwt: [] }]
       parameters:
         - { name: cell, in: query, required: true, schema: { type: string } }
-        - { name: scene_date, in: query, required: true, schema: { $ref: "#/components/schemas/Date" } }
         - name: model
           in: query
           required: true
-          description: The result version (model version + a hash of the vectorization settings).
+          description: The result version (v1 - model version + a hash of the vectorization settings; pipeline - its version).
           schema: { type: string }
+        - { name: scene_date, in: query, required: false, description: v1., schema: { $ref: "#/components/schemas/Date" } }
+        - { name: variant, in: query, required: false, description: Pipeline., schema: { $ref: "#/components/schemas/Variant" } }
+        - { name: start_date, in: query, required: false, description: Pipeline., schema: { $ref: "#/components/schemas/Date" } }
+        - { name: end_date, in: query, required: false, description: Pipeline., schema: { $ref: "#/components/schemas/Date" } }
       responses:
         "200":
           description: The result id, or null.
@@ -317,7 +710,7 @@ paths:
     post:
       tags: [runner]
       operationId: upsertResult
-      summary: Register a result (idempotent per cell, scene date and model version)
+      summary: Register a result (idempotent per key - see `lookup`)
       security: [{ runnerToken: [] }, { accessJwt: [] }]
       requestBody:
         required: true
@@ -363,6 +756,61 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
 
+  /api/runner/results/{id}/files/{format}:
+    put:
+      tags: [runner]
+      operationId: uploadFile
+      summary: Upload a file of a result besides its GeoJSON (streamed into KV, never parsed); adds it to `formats`
+      description: >-
+        Before the fields, so a complete result has its files. `parquet`: fieldsr's `{cell}.parquet` as it is; `gpkg`:
+        a GeoPackage made from it. A Worker from before files answers 404 (no route): the runner then only logs it.
+      security: [{ runnerToken: [] }, { accessJwt: [] }]
+      parameters:
+        - $ref: "#/components/parameters/Id"
+        - { name: format, in: path, required: true, schema: { $ref: "#/components/schemas/Format" } }
+        - { name: Content-Length, in: header, required: true, schema: { type: integer, minimum: 1, maximum: 26214400 } }
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema: { type: string, format: binary }
+      responses:
+        "200":
+          description: Stored (again, if it was).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Ok" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "411": { description: No Content-Length., content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "413": { description: Larger than a KV value (25 MB)., content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+
+  /api/runner/results/{id}/run:
+    put:
+      tags: [runner]
+      operationId: uploadRunLog
+      summary: Store the run log of a pipeline result (before its fields, so a complete result has its log)
+      description: |
+        At most 256 KB. Its `cell`, `variant` and `version` must be the result's (`model_version`).
+      security: [{ runnerToken: [] }, { accessJwt: [] }]
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RunLog" }
+      responses:
+        "200":
+          description: Stored.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Ok" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
 components:
   securitySchemes:
     session:
@@ -395,7 +843,9 @@ components:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
     Forbidden:
-      description: No valid identity, or a person on a runner route (or the other way round).
+      description: |
+        No valid identity, or a person on a runner route (or the other way round): `forbidden`. A person whose access
+        key has expired (a tester's): `access expired`.
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
@@ -405,7 +855,7 @@ components:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
     TooManyJobs:
-      description: Over the limit of jobs in progress or of jobs per 24 hours.
+      description: Over the limit of jobs in progress or of jobs per 24 hours, or the queue of everyone is full.
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
@@ -441,24 +891,226 @@ components:
 
     Me:
       type: object
-      required: [email]
+      required: [email, role, expires_at, max_active_jobs, max_jobs_per_day, jobs_today]
       additionalProperties: false
       properties:
         email: { type: string, format: email }
+        role:
+          type: string
+          enum: [owner, member, tester]
+        expires_at:
+          type: [string, "null"]
+          format: date-time
+          description: When the access key ends (a tester's); null for a key without an end.
+        max_active_jobs: { type: integer, minimum: 0 }
+        max_jobs_per_day:
+          type: [integer, "null"]
+          minimum: 0
+          description: Null when the role has no daily limit (the owner).
+        jobs_today:
+          type: integer
+          minimum: 0
+          description: Jobs created in the last 24 hours, whatever their status.
+
+    AppVersion:
+      type: object
+      required: [commit, worker_version, deployed_at]
+      additionalProperties: false
+      properties:
+        commit:
+          type: [string, "null"]
+          description: The git commit deployed (short SHA); null when deployed without `make deploy`.
+        worker_version:
+          type: [string, "null"]
+          description: Cloudflare's id of the running Worker version (as `wrangler deploy` prints it).
+        deployed_at:
+          type: [string, "null"]
+          format: date-time
+          description: When that version was uploaded.
+
+    Health:
+      type: object
+      required: [ok, db, kv, runner]
+      additionalProperties: false
+      properties:
+        ok: { type: boolean, description: "The database and KV both answer." }
+        db: { type: string, enum: [ok, error] }
+        kv: { type: string, enum: [ok, error] }
+        runner:
+          type: object
+          required: [online, seen_at]
+          additionalProperties: false
+          properties:
+            online: { type: boolean, description: "Its last heartbeat is at most 12 minutes old and serves a variant." }
+            seen_at:
+              type: [string, "null"]
+              format: date-time
+              description: Its last heartbeat; null when it never sent one (or KV failed).
 
     Date:
       type: string
       pattern: "^\\d{4}-\\d{2}-\\d{2}$"
 
+    Variant:
+      type: string
+      enum: [fieldsr, sen2sr-da, tci-da]
+      description: |
+        The inference variant of `fieldsr pipeline`: `fieldsr` (every clear date, the fieldsr model), `sen2sr-da`
+        (monthly composites, SEN2SR super-resolution, Delineate Anything), `tci-da` (monthly true-colour composites,
+        Delineate Anything). Jobs and results from before variants are `fieldsr`.
+
+    VariantInfo:
+      type: object
+      required: [id, title, description, default, available, unavailable_reason, version, gpu_busy, figures, cpu_figures]
+      additionalProperties: false
+      properties:
+        id: { $ref: "#/components/schemas/Variant" }
+        title: { type: string, examples: ["SEN2SR → Delineate Anything"] }
+        description: { type: string, description: One or two sentences in Russian. }
+        default: { type: boolean, description: "The Worker's `DEFAULT_VARIANT`: exactly one variant has it." }
+        available: { type: boolean, description: The runner is online and serves it. }
+        unavailable_reason:
+          type: [string, "null"]
+          enum: [runner offline, not served by the runner, null]
+          description: Null when available.
+        gpu_busy:
+          type: boolean
+          description: >-
+            Available, but a run would now wait for GPU memory that something else on the runner's machine holds (the
+            heartbeat's `gpu_busy`): a job starts when it is free (`waiting_gpu`). Up to 5 minutes old.
+        version:
+          type: [string, "null"]
+          description: >-
+            The result version of the variant with the config's bin, as the runner reported it (from fieldsr's
+            catalogue at its start, then from its runs); null until it has.
+        figures:
+          oneOf:
+            - { $ref: "#/components/schemas/Figures" }
+            - { type: "null" }
+          description: >-
+            fieldsr's measurements of `version`; null when that version has none yet (or the runner sends none).
+        cpu_figures:
+          oneOf:
+            - { $ref: "#/components/schemas/Figures" }
+            - { type: "null" }
+          description: >-
+            fieldsr's measurements of the variant's CPU config (`fieldsr-cpu`), which the runner does not run: the
+            price of a cell on a CPU instance next to the GPU one; null when it has none (or the runner sends none).
+
+    Figures:
+      type: object
+      required: [version, quality, time_x99, cost_aws]
+      additionalProperties: false
+      description: >-
+        fieldsr's measurements of one version of a variant (its catalogue, `fieldsr variants --json`, fieldsr T57),
+        as the runner passes them on. A kind not measured is null.
+      properties:
+        version: { type: string, minLength: 1 }
+        quality:
+          type: [object, "null"]
+          required: [S, cut, missed, cells, date]
+          additionalProperties: false
+          description: >-
+            On fieldsr's season cells against the teacher: S the quality score (higher is better), `cut` and `missed`
+            the shares of the teacher's fields cut apart and not found.
+          properties:
+            S: { type: number }
+            cut: { type: number }
+            missed: { type: number }
+            cells: { type: number, description: How many cells. }
+            date: { type: string, maxLength: 64, description: When it was measured. }
+        time_x99:
+          type: [object, "null"]
+          required: [cold_s, warm_s, cell, start, end, date]
+          additionalProperties: false
+          description: One cell over a season on the runner's machine (x99, RTX 3090), the imagery cache empty and filled.
+          properties:
+            cold_s: { type: number }
+            warm_s: { type: number }
+            cell: { type: string, maxLength: 64 }
+            start: { type: string, maxLength: 64 }
+            end: { type: string, maxLength: 64 }
+            date: { type: string, maxLength: 64 }
+        cost_aws:
+          type: [object, "null"]
+          required: [instance, on_demand_usd, spot_usd, prices_date]
+          additionalProperties: false
+          description: An estimate (from the x99 times, no AWS run) of one such cell on one AWS instance, in USD.
+          properties:
+            instance: { type: string, maxLength: 64 }
+            seconds: { type: number, description: "The instance's time for the cell; absent from older runners." }
+            on_demand_usd: { type: number }
+            spot_usd: { type: number }
+            prices_date: { type: string, maxLength: 64 }
+
+    VariantCatalog:
+      type: object
+      required: [runner_seen_at, variants]
+      additionalProperties: false
+      properties:
+        runner_seen_at:
+          type: [string, "null"]
+          format: date-time
+          description: The runner's last heartbeat; null if it never sent one.
+        variants:
+          type: array
+          items: { $ref: "#/components/schemas/VariantInfo" }
+
+    Heartbeat:
+      type: object
+      required: [variants]
+      properties:
+        variants:
+          type: array
+          items: { $ref: "#/components/schemas/Variant" }
+          uniqueItems: true
+          description: The variants the runner answers (`next?variants=`); empty when it stops.
+        versions:
+          type: object
+          description: Variant -> the result version of its last run with the config's bin (only variants it has run).
+          additionalProperties: { type: string }
+        gpu_busy:
+          type: array
+          items: { $ref: "#/components/schemas/Variant" }
+          uniqueItems: true
+          description: >-
+            Variants whose run would now wait for GPU memory held by something else (not by the runner's own run);
+            absent: unknown (no GPU check, or a runner from before this field). The runner also beats when such a wait
+            starts and ends.
+        figures:
+          type: object
+          description: >-
+            Variant -> fieldsr's figures of the version it runs (also in the last, empty beat); absent from runners
+            before it. Keys of a kind other than the `Figures` ones are dropped.
+          propertyNames: { $ref: "#/components/schemas/Variant" }
+          additionalProperties: { type: object }
+        cpu_figures:
+          type: object
+          description: >-
+            Variant -> fieldsr's figures of its CPU config (`fieldsr-cpu`; the runner does not run it); absent from
+            runners before it. As `figures`.
+          propertyNames: { $ref: "#/components/schemas/Variant" }
+          additionalProperties: { type: object }
+
+    BinWeeks:
+      type: [integer, "null"]
+      minimum: 0
+      maximum: 52
+      description: |
+        Weeks per bin of `fieldsr pipeline` (fieldsr T53): the runner passes `--bin-days 7 × bin_weeks`, and fieldsr keeps
+        the clearest date of each bin counted from the interval start; 0 = every clear date (no bins). Null or absent:
+        no flag, the variant config's `scenes.bin_days` (7). The bin size is in fieldsr's result version, so results
+        of different bin sizes have different `model_version`s and are never reused for each other.
+
     JobStatus:
       type: string
-      enum: [queued, locating, waiting_gpu, running, done, failed, no_scene]
-      description: "`done`, `failed` and `no_scene` are final."
+      enum: [queued, locating, waiting_gpu, running, done, failed, no_scene, cancelled]
+      description: "`done`, `failed`, `no_scene` and `cancelled` are final; only the person who asked cancels (never the runner)."
 
     JobRequest:
       type: object
       required: [lon, lat]
-      description: "Dates are between 2017-01-01 (Sentinel-2 L2A) and today: `start` and `end`, or the older `date`."
+      description: "Dates are between 2017-01-01 (Sentinel-2 L2A) and today: `start` and `end`, or one `date`."
       oneOf:
         - required: [start, end]
         - required: [date]
@@ -472,12 +1124,16 @@ components:
           description: Not before `start`, at most 366 days after it.
         date:
           allOf: [{ $ref: "#/components/schemas/Date" }]
-          deprecated: true
-          description: One date; the same as `start = end = date`.
+          description: One date; searched as `date ± 15` days.
+        variant:
+          allOf: [{ $ref: "#/components/schemas/Variant" }]
+          description: Default - the Worker's `DEFAULT_VARIANT`.
+        bin_weeks:
+          $ref: "#/components/schemas/BinWeeks"
 
     Job:
       type: object
-      required: [id, lon, lat, date, start_date, end_date, status, message, cell, scene_date, result_id, requested_by, created_at, updated_at]
+      required: [id, lon, lat, date, start_date, end_date, variant, bin_weeks, status, message, cell, scene_date, result_id, stage, stage_started_at, stage_times, requested_by, created_at, updated_at, queue_ahead]
       additionalProperties: false
       properties:
         id: { type: integer }
@@ -485,19 +1141,36 @@ components:
         lat: { type: number }
         date:
           allOf: [{ $ref: "#/components/schemas/Date" }]
-          description: "= `start_date`: the date the runner searches near until it understands intervals."
+          description: "The date asked for (one date), else = `start_date`. The v1 runner searches one scene near it."
         start_date:
           allOf: [{ $ref: "#/components/schemas/Date" }]
-          description: The interval asked for. One date (or a job from before intervals) is `start_date = end_date = date`.
+          description: The interval searched. One date is `date ± 15` days; a job from before intervals `start_date = end_date = date`.
         end_date: { $ref: "#/components/schemas/Date" }
+        variant: { $ref: "#/components/schemas/Variant" }
+        bin_weeks: { $ref: "#/components/schemas/BinWeeks" }
         status: { $ref: "#/components/schemas/JobStatus" }
         message: { type: [string, "null"] }
         cell: { type: [string, "null"], description: "Grid cell id, e.g. `15TUH_9_9`; known after `locating`." }
-        scene_date: { oneOf: [{ $ref: "#/components/schemas/Date" }, { type: "null" }] }
+        scene_date:
+          oneOf: [{ $ref: "#/components/schemas/Date" }, { type: "null" }]
+          description: The scene of a v1 job; null for the pipeline (many dates, see the result's run log).
         result_id: { type: [integer, "null"] }
+        stage:
+          oneOf: [{ $ref: "#/components/schemas/Stage" }, { type: "null" }]
+          description: The stage the runner is in now; null before, between and after them, and always with a runner from before stages.
+        stage_started_at: { type: [string, "null"], format: date-time, description: When `stage` began. }
+        stage_times:
+          oneOf: [{ $ref: "#/components/schemas/StageTimes" }, { type: "null" }]
+          description: Seconds of the stages finished so far; kept after the job ends.
         requested_by: { type: string, description: Email of the person who asked. }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
+        queue_ahead:
+          type: [integer, "null"]
+          minimum: 0
+          description: >-
+            A queued job: how many jobs of everyone, queued or in progress, came before it (the runner takes them in
+            order, one at a time); null once the runner has taken it or it has finished. Absent from a Worker before it.
 
     StatusUpdate:
       type: object
@@ -505,35 +1178,163 @@ components:
       properties:
         status:
           allOf: [{ $ref: "#/components/schemas/JobStatus" }]
-          not: { const: queued }
+          not: { enum: [queued, cancelled] }
         message: { type: [string, "null"] }
         cell: { type: [string, "null"] }
         scene_date: { oneOf: [{ $ref: "#/components/schemas/Date" }, { type: "null" }] }
         result_id: { type: [integer, "null"] }
+        stage:
+          oneOf: [{ $ref: "#/components/schemas/Stage" }, { type: "null" }]
+          description: The stage the job is in now (its clock starts when it changes); absent or null - none.
+        stage_times:
+          oneOf: [{ $ref: "#/components/schemas/StageTimes" }, { type: "null" }]
+          description: Seconds of the finished stages; absent or null - the stored ones stay.
+
+    Stage:
+      type: string
+      pattern: "^[a-z_]{1,32}$"
+      description: >-
+        A stage of a job: fieldsr's `fetch` (search, dates, download, cloud mask, images), `predict` (SR, model) and
+        `finish` (fusion, fields, vectorizing, output), from its `--progress json` events, and the runner's own
+        `upload` (the result to the Worker). A client shows a name it does not know as it is.
+
+    StageTimes:
+      type: object
+      maxProperties: 16
+      propertyNames: { $ref: "#/components/schemas/Stage" }
+      additionalProperties: { type: number, minimum: 0 }
+
+    Format:
+      type: string
+      enum: [parquet, gpkg]
+      description: A download besides the GeoJSON - `parquet` (fieldsr's GeoParquet) or `gpkg` (a GeoPackage made from it).
 
     ResultMeta:
       type: object
-      required: [id, cell, scene_id, scene_date, model_version, cell_geom, n_fields, complete]
+      description: One scene (v1, `scene_id` and `scene_date`) or all images of an interval (pipeline, `start_date`, `end_date`, `n_images`).
+      required: [id, cell, variant, scene_id, scene_date, start_date, end_date, n_images, model_version, cell_geom, n_fields, complete, formats]
       additionalProperties: false
       properties:
         id: { type: integer }
         cell: { type: string }
-        scene_id: { type: string }
-        scene_date: { $ref: "#/components/schemas/Date" }
+        variant: { $ref: "#/components/schemas/Variant" }
+        scene_id: { type: [string, "null"] }
+        scene_date: { oneOf: [{ $ref: "#/components/schemas/Date" }, { type: "null" }] }
+        start_date: { oneOf: [{ $ref: "#/components/schemas/Date" }, { type: "null" }] }
+        end_date: { oneOf: [{ $ref: "#/components/schemas/Date" }, { type: "null" }] }
+        n_images: { type: [integer, "null"], description: The images the model saw (clear dates or monthly composites). }
         model_version: { type: string, description: The result version the runner computed it with. }
         cell_geom: { $ref: "#/components/schemas/Polygon" }
         n_fields: { type: [integer, "null"] }
         complete: { type: boolean, description: True once the polygons are in KV. }
+        formats:
+          type: array
+          uniqueItems: true
+          items: { $ref: "#/components/schemas/Format" }
+          description: The files besides the GeoJSON (`/api/results/{id}/fields.<format>`); none on v1 results and those of a runner from before files.
 
-    NewResult:
+    CatalogCell:
       type: object
-      required: [cell, scene_id, scene_date, model_version, cell_geom]
+      required: [cell, result_id, results, end_date, bbox]
+      additionalProperties: false
       properties:
         cell: { type: string }
-        scene_id: { type: string }
-        scene_date: { $ref: "#/components/schemas/Date" }
-        model_version: { type: string }
-        cell_geom: { $ref: "#/components/schemas/Polygon" }
+        result_id: { type: integer, description: The newest complete result (by the end of its interval or its scene, then by creation). }
+        results: { type: integer, minimum: 1, description: Complete results of the cell, of every variant and interval. }
+        end_date: { oneOf: [{ $ref: "#/components/schemas/Date" }, { type: "null" }], description: The end of the newest result's interval (or its scene date). }
+        bbox:
+          type: array
+          minItems: 4
+          maxItems: 4
+          items: { type: number }
+          description: The cell's `[west, south, east, north]` in degrees.
+
+    NewResult:
+      oneOf:
+        - title: v1 - one scene
+          type: object
+          required: [cell, scene_id, scene_date, model_version, cell_geom]
+          properties:
+            cell: { type: string }
+            scene_id: { type: string }
+            scene_date: { $ref: "#/components/schemas/Date" }
+            model_version: { type: string }
+            cell_geom: { $ref: "#/components/schemas/Polygon" }
+        - title: pipeline - an interval
+          type: object
+          required: [cell, variant, start_date, end_date, model_version, cell_geom]
+          properties:
+            cell: { type: string }
+            variant: { $ref: "#/components/schemas/Variant" }
+            start_date: { $ref: "#/components/schemas/Date" }
+            end_date: { $ref: "#/components/schemas/Date" }
+            n_images: { type: [integer, "null"], minimum: 0 }
+            scene_id: { type: "null" }
+            scene_date: { type: "null" }
+            model_version: { type: string, description: The pipeline's version. }
+            cell_geom: { $ref: "#/components/schemas/Polygon" }
+
+    RunLog:
+      type: object
+      description: |
+        The pipeline's `{cell}.json` without `config` and `traceback`, as the runner stored it. fieldsr may add keys;
+        these are the ones the UI reads.
+      required: [cell, variant, version, start, end, status]
+      properties:
+        cell: { type: string }
+        variant: { $ref: "#/components/schemas/Variant" }
+        version: { type: string, description: "= the result's `model_version`." }
+        model: { type: string }
+        start: { $ref: "#/components/schemas/Date" }
+        end: { $ref: "#/components/schemas/Date" }
+        status: { type: string, enum: [done, no_images, failed] }
+        candidates: { type: integer, description: Scenes found in the interval. }
+        n_images: { type: integer, description: "The chosen dates, as fieldsr counts them (a monthly variant composites them by month; the result's `n_images` is what the model saw)." }
+        dates:
+          type: array
+          description: The chosen dates.
+          items:
+            type: object
+            required: [date]
+            properties:
+              date: { $ref: "#/components/schemas/Date" }
+              valid: { type: number, description: Fraction of the cell with data, 0..1. }
+              cloud: { type: number, description: Cloud fraction, 0..1. }
+              items: { type: array, items: { type: string }, description: The Sentinel-2 items of that date. }
+        selection:
+          type: object
+          description: >-
+            fieldsr's decision on every candidate date, e.g. `{"2021-03-02": "cloud 1.000 >= 0.05",
+            "2021-03-05": "selected (bin 0)", "2021-03-07": "bin 0: clearer date 2021-03-05 (rank 2)"}`.
+          additionalProperties: { type: string }
+        failed_reads:
+          type: array
+          description: Reads that failed after the retries (fieldsr T53); a failed SCL read drops the date from the choice.
+          items:
+            type: object
+            required: [date]
+            properties:
+              date: { $ref: "#/components/schemas/Date" }
+              what: { type: string, description: "What was read: SCL, a band." }
+              error: { type: string }
+        replaced:
+          type: array
+          description: Chosen dates whose read failed, and the next date of their bin used instead (null - the bin was dropped).
+          items:
+            type: object
+            required: [chosen, used]
+            properties:
+              chosen: { $ref: "#/components/schemas/Date" }
+              used: { oneOf: [{ $ref: "#/components/schemas/Date" }, { type: "null" }] }
+        bin_days:
+          type: integer
+          description: "Days per bin (the clearest date of each; 0 - every clear date). Added by the runner from fieldsr's config."
+        times_s:
+          type: object
+          description: Seconds per stage (search, select, download, cloud, images, enhance, encode, model, fuse, instances, postprocess, ...).
+          additionalProperties: { type: number }
+        n_fields: { type: [integer, "null"] }
+        process_peak_rss_gb: { type: [number, "null"] }
 
     Polygon:
       type: object

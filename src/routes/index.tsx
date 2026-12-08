@@ -1,24 +1,32 @@
+// The whole app, in the browser only (MapLibre, localStorage, the URL hash): this replaces web/src/main.tsx.
+// Lovable's preview has no Worker, so the backend is always the mock; `?scenario=` picks one of SCENARIOS
+// (auth, rate-limited, tester, ...). Do not add an HTTP backend here: our deploy builds web/, not this project.
 import { createFileRoute } from "@tanstack/react-router";
-import FieldsApp from "@/components/fields/FieldsApp";
-import { ApiRuntime } from "@/services/api/runtime";
-import { ru } from "@/i18n/ru";
+import { StrictMode, useState } from "react";
+
+import { App } from "@/App";
+import { ApiProvider } from "@/services/api";
+import { MockFieldsApi, SCENARIOS } from "@/services/api/mock/MockFieldsApi";
+
 export const Route = createFileRoute("/")({
-  head: () => ({
-    meta: [
-      { title: `${ru.title} — контуры полей Sentinel-2` },
-      { name: "description", content: ru.explanation },
-      { property: "og:title", content: ru.title },
-      { property: "og:description", content: ru.explanation },
-      { property: "og:type", content: "website" },
-      { name: "twitter:card", content: "summary_large_image" },
-    ],
-  }),
+  ssr: false,
   component: Index,
 });
+
+function newMock() {
+  const asked = new URLSearchParams(location.search).get("scenario");
+  const scenario = SCENARIOS.find((s) => s === asked) ?? "default";
+  console.info(`fieldsr-demo: mock backend, scenario "${scenario}"`);
+  return new MockFieldsApi({ scenario, latencyMs: 300 });
+}
+
 function Index() {
+  const [api] = useState(newMock);
   return (
-    <ApiRuntime>
-      <FieldsApp />
-    </ApiRuntime>
+    <StrictMode>
+      <ApiProvider api={api}>
+        <App />
+      </ApiProvider>
+    </StrictMode>
   );
 }

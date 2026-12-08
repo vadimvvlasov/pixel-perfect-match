@@ -1,18 +1,5 @@
-import { QueryClient } from "@tanstack/react-query";
 import { createRouter } from "@tanstack/react-router";
 import { routeTree } from "./routeTree.gen";
 
-export const getRouter = () => {
-  // One client per request: a module-level QueryClient leaks cached data between SSR requests.
-  const queryClient = new QueryClient();
-
-  const router = createRouter({
-    routeTree,
-    context: { queryClient },
-    scrollRestoration: true,
-    // Lets Query own freshness; set caching defaults on the QueryClient, not the router.
-    defaultPreloadStaleTime: 0,
-  });
-
-  return router;
-};
+// The app keeps its own QueryClient (src/App.tsx) and its own navigation in the URL hash (src/lib/route.ts).
+export const getRouter = () => createRouter({ routeTree, scrollRestoration: true });

@@ -29,16 +29,28 @@ use the editor.
 - **Secrets.** Lovable manages them. Do not put secret values in the repo.
 <!-- LOVABLE:END -->
 
-## App architecture
-- Keep TanStack routing and a browser-initialized API provider; the fixed template requires TanStack and no app backend is needed.
-- All remote service access belongs to src/services/api/http; UI consumes the API context and Query hooks to keep mock and HTTP implementations interchangeable.
-- Only MapView imports MapLibre; lazy-load it behind ClientOnly and expose an imperative handle so large GeoJSON stays outside component state.
+## What this project is
 
-- Keep supplied HTTP semantics unchanged; the mock may adapt to the optional request types and strict array checks, while browser reload recovery delegates through session-storage request replay.
-- Define Tailwind v4 tokens in global CSS, not a legacy Tailwind config, because the CSS-first compiler does not load it.
-- Keep request date rules and presets in lib/dates.ts and order active history jobs before finished jobs, so UI and service validation agree.
-- The API guard excludes the required template server entry because its fetch method is the host handler, not an outgoing network request.
-- FieldsApp is a thin container; each view is its own props-driven component under components/fields with tests in src/test/components.test.tsx, so a port is file for file.
-- services/api/context.tsx and index.ts are verbatim (HTTP default); mock wiring lives in runtime.tsx/mode.ts so the supplied files stay untouched.
-- Coordinates and polygon bounds live only in lib/geo.ts; one-date windows only in lib/window.ts, shared by the mock and UI.
-- Only shadcn primitives the app imports are kept; /_design shows the app's own components, not unused primitives.
+The design sandbox of **fieldsr-demo** («Поля по клику»): field boundaries by click on a satellite map. `src/` is a copy
+of the real app's `web/src/` (a Vite SPA), synced on 2026-12-08; designs made here are ported back into `web/` as
+diffs of the same files, so keep the file layout and names.
+
+## Rules
+
+- **Lovable's shell, the app inside it.** TanStack Start is only the shell: `src/routes/__root.tsx` (the HTML document,
+  error pages), `src/routes/index.tsx` (renders `<App />` in the browser only, `ssr: false`, with `MockFieldsApi`),
+  `src/routes/[_]design.tsx`, `src/router.tsx`, `src/start.ts`, `src/server.ts`. Everything else is the app. Do not add
+  routes for app screens: the app navigates by the URL hash (`src/lib/route.ts`): tabs «Расчёт» / «Посчитано» /
+  «Мои расчёты», a job or result detail.
+- **The backend is always the mock** (`src/services/api/mock/MockFieldsApi.ts`), picked by `?scenario=` (see
+  `SCENARIOS`). It must behave like the real Worker: `openapi.yaml` is the API contract; new API types go into
+  `src/services/api/types.ts` and `FieldsApi.ts`, then the mock.
+- **Every backend call goes through `src/services/api/`**: components use `useApi()` and the hooks in
+  `src/hooks/queries.ts`; only `services/api/http/` calls `fetch` (`services/api/guard.test.ts`). Errors are the classes
+  of `services/api/errors.ts`, not HTTP statuses.
+- **Only `MapView` touches MapLibre** (behind `MapHandle`); large GeoJSON stays out of React state.
+- Every UI string is in `src/i18n/ru.ts` (Russian); design tokens and component styles in `src/styles.css`
+  (Tailwind v4, CSS-first); `/_design` shows them.
+- A variant (`sen2sr-da`, `tci-da`, `fieldsr-cpu`) is the API's word; a React prop holding one is `variantId`
+  (`variant` is shadcn's style prop). The UI calls it «Способ расчёта».
+- Pure logic lives in `src/lib/` with unit tests next to it (`npm test`); keep them passing.
