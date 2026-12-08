@@ -1,7 +1,7 @@
 import { ApiError, AuthRequiredError, errorFor, NetworkError, NotFoundError } from "../errors";
 import type { FieldsApi } from "../FieldsApi";
 import { REGIONS_URL, type RegionsFile } from "@/lib/regions";
-import type { AppVersion, Bbox, CatalogCell, Download, Job, JobRequest, Me, Place, ResultMeta, RunLog, VariantCatalog, VariantId } from "../types";
+import type { AppVersion, Bbox, CatalogCell, Download, Job, JobRequest, LeadRequest, Me, Place, ResultMeta, RunLog, VariantCatalog, VariantId } from "../types";
 
 /** The public Photon geocoder (komoot, OpenStreetMap data): towns and villages by name, no key. */
 export const PHOTON_URL = "https://photon.komoot.io/api/";
@@ -32,7 +32,7 @@ export class HttpFieldsApi implements FieldsApi {
     private readonly photonUrl = PHOTON_URL,
   ) {}
 
-  private async call<T>(path: string, init?: RequestInit): Promise<T> {
+  private async call<T>(path: string, init?: RequestInit, emptyOk = false): Promise<T> {
     let res: Response;
     try {
       res = await this.fetchImpl(this.base + path, { ...init, headers: { "content-type": "application/json" }, credentials: "same-origin" });
@@ -40,13 +40,16 @@ export class HttpFieldsApi implements FieldsApi {
       throw new NetworkError();
     }
     const json = (res.headers.get("content-type") ?? "").includes("json");
+    if (emptyOk && res.ok && !json) return undefined as T; // POST /api/leads answers 201 without a body
     if (!json && res.ok) throw new AuthRequiredError("нет доступа: войдите заново", res.status); // a login page
     if (!res.ok) {
       const body = json ? await res.json().catch(() => ({})) : {};
       throw errorFor(res.status, typeof body.error === "string" ? body.error : `${res.status} ${res.statusText}`.trim());
     }
     try {
-      return (await res.json()) as T;
+      const text = await res.text();
+      if (emptyOk && !text) return undefined as T;
+      return JSON.parse(text) as T;
     } catch {
       throw new ApiError("сервер ответил не JSON", res.status);
     }
@@ -55,6 +58,7 @@ export class HttpFieldsApi implements FieldsApi {
   me = () => this.call<Me>("/api/me");
   version = () => this.call<AppVersion>("/api/version");
   variants = () => this.call<VariantCatalog>("/api/variants");
+  createLead = (lead: LeadRequest) => this.call<void>("/api/leads", { method: "POST", body: JSON.stringify(lead) }, true);
   createJob = (r: JobRequest) => this.call<Job>("/api/jobs", { method: "POST", body: JSON.stringify(r) });
   listJobs = () => this.call<Job[]>("/api/jobs");
   getJob = (id: number) => this.call<Job>(`/api/jobs/${id}`);

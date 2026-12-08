@@ -157,8 +157,22 @@ export type RunStage =
   | "fuse" | "instances" | "postprocess" | "write";
 
 /** What the person's access key allows; people signed in without a key are members. */
-export type Role = "owner" | "member" | "tester";
-export const ROLES: readonly Role[] = ["owner", "member", "tester"];
+export type Role = "owner" | "member" | "tester" | "guest";
+export const ROLES: readonly Role[] = ["owner", "member", "tester", "guest"];
+
+/** POST /api/leads: a request for access from the demo. */
+export interface LeadRequest {
+  name: string;
+  email: string;
+  company: string | null;
+  /** Free text, prefilled "lat, lon — Region" from the selected point. */
+  region: string | null;
+  lon: number | null;
+  lat: number | null;
+  season: string | null;
+  purpose: "monitoring" | "insurance" | "cadastre" | "research" | "other";
+  comment: string | null;
+}
 
 /** GET /api/version: what is deployed (the UI and the Worker are one deployment); each null when unknown. */
 export interface AppVersion {

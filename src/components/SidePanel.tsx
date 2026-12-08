@@ -27,13 +27,16 @@ export interface SidePanelProps {
   tabs?: { value: PanelTab; onValue(tab: PanelTab): void } | null;
   /** A line under the tabs that does not scroll away: the jobs in progress. */
   strip?: ReactNode;
+  /** The public demo has no jobs tab and shows its invitation under the header. */
+  guest?: boolean;
+  banner?: ReactNode;
   children: ReactNode;
 }
 
 const NEXT: Record<Snap, Snap> = { half: "full", full: "peek", peek: "half" };
 
 /** The floating left panel (a bottom sheet on phones) or, collapsed, an icon rail. */
-export function SidePanel({ collapsed, onCollapsed, snap, onSnap, onNewRequest, email, account, active = 0, tabs, strip, children }: SidePanelProps) {
+export function SidePanel({ collapsed, onCollapsed, snap, onSnap, onNewRequest, email, account, active = 0, tabs, strip, guest = false, banner, children }: SidePanelProps) {
   if (collapsed)
     return (
       <nav className="rail glass">
@@ -87,14 +90,15 @@ export function SidePanel({ collapsed, onCollapsed, snap, onSnap, onNewRequest, 
             <h1>{ru.title}</h1>
             <div className="brand-subtitle">{ru.subtitle}</div>
           </div>
-          <AccountMenu email={email} account={account} />
+          <AccountMenu email={email} account={account} guest={guest} />
           <Button variant="ghost" size="icon" className="panel-collapse" title={ru.collapse} aria-label={ru.collapse} onClick={() => onCollapsed(true)}>
             <PanelLeftClose />
           </Button>
         </div>
-        {tabs && <PanelTabList active={active} onPick={(t) => choose(t)} />}
+        {tabs && <PanelTabList active={active} onPick={(t) => choose(t)} guest={guest} />}
         {strip}
       </header>
+      {banner}
       <div className="panel-content">{children}</div>
     </aside>
   );

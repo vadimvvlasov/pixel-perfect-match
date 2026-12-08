@@ -33,10 +33,10 @@ export function storeTab(tab: PanelTab) {
  * The segmented control on top of the panel; «Мои расчёты» counts the jobs in progress. `onPick`: every click on a tab,
  * the open one too (it closes a detail view over it; Radix reports changes only).
  */
-export function PanelTabList({ active, onPick }: { active: number; onPick?(tab: PanelTab): void }) {
+export function PanelTabList({ active, onPick, guest = false }: { active: number; onPick?(tab: PanelTab): void; guest?: boolean }) {
   return (
     <TabsList className="panel-tabs" aria-label={ru.tabsLabel}>
-      {TABS.map((t) => (
+      {TABS.filter((t) => !guest || t !== "jobs").map((t) => (
         <TabsTrigger key={t} value={t} data-testid={`tab-${t}`} onClick={() => onPick?.(t)}>
           {LABEL[t]}
           {t === "jobs" && active > 0 && (

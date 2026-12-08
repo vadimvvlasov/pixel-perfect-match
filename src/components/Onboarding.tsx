@@ -18,7 +18,7 @@ function done(): boolean {
  * The first visit: how it works in three steps, until «Понятно». Then one line of explanation, with the steps a click
  * away («Как это работает?»). Remembered in this browser.
  */
-export function Onboarding() {
+export function Onboarding({ guest = false }: { guest?: boolean }) {
   const [open, setOpen] = useState(() => !done());
   function close() {
     setOpen(false);
@@ -31,7 +31,7 @@ export function Onboarding() {
   if (!open)
     return (
       <p className="explanation" data-testid="explanation">
-        {withTerms(ru.explanation)}{" "}
+        {withTerms(guest ? ru.guestExplanation : ru.explanation)}{" "}
         <button type="button" className="onboarding-reopen" data-testid="onboarding-reopen" onClick={() => setOpen(true)}>
           <CircleHelp />
           {ru.onboarding.reopen}
@@ -47,7 +47,7 @@ export function Onboarding() {
         </Button>
       </div>
       <ol className="onboarding-steps">
-        {ru.onboarding.steps.map(([title, text], i) => (
+        {(guest ? ru.guestOnboarding.steps : ru.onboarding.steps).map(([title, text], i) => (
           <li key={title} data-testid="onboarding-step">
             <span className="onboarding-number">{i + 1}</span>
             <div>

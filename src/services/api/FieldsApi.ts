@@ -1,5 +1,5 @@
 import type { RegionsFile } from "@/lib/regions";
-import type { AppVersion, Bbox, CatalogCell, Download, Job, JobRequest, Me, Place, ResultMeta, RunLog, VariantCatalog, VariantId } from "./types";
+import type { AppVersion, Bbox, CatalogCell, Download, Job, JobRequest, LeadRequest, Me, Place, ResultMeta, RunLog, VariantCatalog, VariantId } from "./types";
 
 /**
  * Everything the UI asks of the backend. `HttpFieldsApi` talks to the Worker; `MockFieldsApi` implements the same
@@ -11,6 +11,8 @@ export interface FieldsApi {
   version(): Promise<AppVersion>;
   /** The variant catalog: which variants there are, the default, and which the runner serves now. */
   variants(): Promise<VariantCatalog>;
+  /** A guest (or anyone) asks for access; 201 on success; RateLimitError past 3 a day from one address. */
+  createLead(lead: LeadRequest): Promise<void>;
   createJob(request: JobRequest): Promise<Job>;
   /** The signed-in person's last 20 jobs, newest first, without the ones they hid. */
   listJobs(): Promise<Job[]>;

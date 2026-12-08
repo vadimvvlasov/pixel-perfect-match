@@ -1,5 +1,5 @@
 import { type QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { FINISHED, type FieldsApi, type Job, type JobRequest, useApi } from "../services/api";
+import { FINISHED, type FieldsApi, type Job, type JobRequest, type LeadRequest, useApi } from "../services/api";
 
 // Server state of the UI, in TanStack Query's cache. Keys: ["me"], ["jobs"], ["job", id], ["result", id],
 // ["fields", id], ["run", id], ["variants"], ["version"], ["cell-results", cell], ["catalog"], ["regions"], ["places", query]. Results, fields and run logs never change, so they are fetched once per session.
@@ -32,11 +32,12 @@ export const JOBS_POLL_MS = 10_000;
  * The signed-in person's last 20 jobs («Мои расчёты»); re-read while one is in progress, also in a background tab,
  * so a job that was not followed is announced when it finishes.
  */
-export const useJobs = () => {
+export const useJobs = (enabled = true) => {
   const api = useApi();
   return useQuery({
     queryKey: ["jobs"],
     queryFn: () => api.listJobs(),
+    enabled,
     retry: false,
     refetchInterval: (q) => (q.state.data?.some((j) => !FINISHED.includes(j.status)) ? JOBS_POLL_MS : false),
     refetchIntervalInBackground: true,
@@ -103,6 +104,12 @@ export function useJob(seed: Job | null) {
     retry: true,
     retryDelay: pollRetryDelay,
   });
+}
+
+/** A request for access from the demo; anyone may send one. */
+export function useCreateLead() {
+  const api = useApi();
+  return useMutation({ mutationFn: (lead: LeadRequest) => api.createLead(lead) });
 }
 
 export function useCreateJob() {

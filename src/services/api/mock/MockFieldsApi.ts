@@ -3,7 +3,7 @@ import type { FieldsApi } from "../FieldsApi";
 import { dateWindow } from "@/lib/dates";
 import { ringAreaHa } from "@/lib/geo";
 import type { RegionsFile } from "@/lib/regions";
-import { type AppVersion, type Bbox, type CatalogCell, type Download, type Figures, FINISHED, HIDEABLE, type Job, type JobRequest, type JobStatus, MAX_BIN_WEEKS, type Me, type Place, type Role, type ResultMeta, type RunLog, type RunStage, STAGES as JOB_STAGES, VARIANTS, type VariantCatalog, type VariantId } from "../types";
+import { type AppVersion, type Bbox, type CatalogCell, type Download, type Figures, FINISHED, HIDEABLE, type Job, type JobRequest, type JobStatus, type LeadRequest, MAX_BIN_WEEKS, type Me, type Place, type Role, type ResultMeta, type RunLog, type RunStage, STAGES as JOB_STAGES, VARIANTS, type VariantCatalog, type VariantId } from "../types";
 
 // The whole backend in the browser: `npm run dev` (VITE_API_MODE=mock) runs the UI with no Worker and no runner.
 // Same rules as the Worker (validation, limits, someone else's job is 404) and a pipeline runner that takes a few
@@ -15,8 +15,8 @@ import { type AppVersion, type Bbox, type CatalogCell, type Download, type Figur
  * `runner-offline`: no runner heartbeat, every variant unavailable; jobs wait in the queue (and fail after 24 hours).
  * `gpu-busy`: the runner's GPU is held by something else: sen2sr-da and fieldsr are marked (their jobs still run).
  */
-export type Scenario = "default" | "no-scene" | "flaky" | "auth" | "rate-limited" | "tester" | "owner" | "expired" | "runner-offline" | "gpu-busy";
-export const SCENARIOS: readonly Scenario[] = ["default", "no-scene", "flaky", "auth", "rate-limited", "tester", "owner", "expired", "runner-offline", "gpu-busy"];
+export type Scenario = "default" | "no-scene" | "flaky" | "auth" | "rate-limited" | "tester" | "owner" | "expired" | "runner-offline" | "gpu-busy" | "guest";
+export const SCENARIOS: readonly Scenario[] = ["default", "no-scene", "flaky", "auth", "rate-limited", "tester", "owner", "expired", "runner-offline", "gpu-busy", "guest"];
 
 /** What the mock geocoder knows: a few places of the three countries, near the demo's cells. */
 const PLACES: Place[] = [
@@ -117,6 +117,7 @@ export const QUOTAS: Record<Role, { active: number; daily: number | null }> = {
   owner: { active: 3, daily: null },
   member: { active: 3, daily: 20 },
   tester: { active: 1, daily: 5 },
+  guest: { active: 0, daily: 0 },
 };
 const DAY_MS = 86_400_000;
 const TESTER_DAYS = 14;
@@ -155,6 +156,7 @@ interface StoredJob {
 export class MockFieldsApi implements FieldsApi {
   private jobs: StoredJob[] = [];
   private results: StoredResult[] = [];
+  private leads: { at: number }[] = [];
   private calls = 0;
   private readonly scenario: Scenario;
   private readonly now: () => number;
@@ -177,9 +179,10 @@ export class MockFieldsApi implements FieldsApi {
     this.scenario = o.scenario ?? "default";
     this.now = o.now ?? Date.now;
     this.latencyMs = o.latencyMs ?? 0;
-    this.email = o.email ?? "demo@example.com";
-    this.role = o.role ?? (this.scenario === "tester" ? "tester" : this.scenario === "owner" ? "owner" : "member"); // dev mode: a member
+    this.role = o.role ?? (this.scenario === "tester" ? "tester" : this.scenario === "owner" ? "owner" : this.scenario === "guest" ? "guest" : "member");
+    this.email = this.role === "guest" ? "" : (o.email ?? "demo@example.com");
     this.expiresAt = this.role === "tester" ? new Date(this.now() + TESTER_DAYS * DAY_MS).toISOString() : null;
+    if (this.role === "guest") this.results = showcaseResults();
     this.served = this.scenario === "runner-offline" ? null : VARIANTS;
     this.maxQueued = o.maxQueued ?? MAX_QUEUED;
     this.gpuBusy = this.scenario === "gpu-busy" ? ["sen2sr-da", "fieldsr"] : [];
@@ -214,6 +217,16 @@ export class MockFieldsApi implements FieldsApi {
     if (this.scenario === "flaky" && this.calls % 4 === 0) throw new NetworkError();
   }
 
+  /** A guest sees only the owner's showcase, never a result created by another session. */
+  private visible(r: StoredResult): boolean {
+    return this.role !== "guest" || r.createdBy === 0;
+  }
+
+  /** Locked demo calls behave as the Worker's 403; the UI turns this into «Оставить заявку». */
+  private guestLocked(): void {
+    if (this.role === "guest") throw new AuthRequiredError("guest demo", 403);
+  }
+
   async version(): Promise<AppVersion> {
     await this.enter();
     return { ...this.deployed };
@@ -246,8 +259,20 @@ export class MockFieldsApi implements FieldsApi {
     };
   }
 
+  async createLead(lead: LeadRequest): Promise<void> {
+    await this.enter();
+    if (!lead.name.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(lead.email)) throw new ValidationError("name and a valid email are required", 400);
+    if (!["monitoring", "insurance", "cadastre", "research", "other"].includes(lead.purpose)) throw new ValidationError("unknown purpose", 400);
+    if (lead.lon !== null && (!Number.isFinite(lead.lon) || Math.abs(lead.lon) > 180)) throw new ValidationError("lon out of range", 400);
+    if (lead.lat !== null && (!Number.isFinite(lead.lat) || Math.abs(lead.lat) > 90)) throw new ValidationError("lat out of range", 400);
+    this.leads = this.leads.filter((l) => l.at > this.now() - DAY_MS);
+    if (this.leads.length >= 3) throw new RateLimitError("at most 3 leads per 24 hours", 429);
+    this.leads.push({ at: this.now() });
+  }
+
   async createJob(r: JobRequest): Promise<Job> {
     await this.enter();
+    this.guestLocked();
     const { lon, lat } = r;
     if (!Number.isFinite(lon) || !Number.isFinite(lat) || Math.abs(lon) > 180 || Math.abs(lat) > 90) {
       throw new ValidationError("lon/lat out of range", 400);
@@ -293,6 +318,7 @@ export class MockFieldsApi implements FieldsApi {
 
   async listJobs(): Promise<Job[]> {
     await this.enter();
+    this.guestLocked();
     // as the Worker: the hidden jobs and those whose result the owner deleted are left out, then the newest 20
     return this.jobs
       .filter((j) => j.requestedBy === this.email && !j.hiddenAt)
@@ -304,6 +330,7 @@ export class MockFieldsApi implements FieldsApi {
 
   async getJob(id: number): Promise<Job> {
     await this.enter();
+    this.guestLocked();
     const job = this.jobs.find((j) => j.id === id && j.requestedBy === this.email);
     if (!job) throw new NotFoundError("not found", 404);
     return this.view(job);
@@ -311,6 +338,7 @@ export class MockFieldsApi implements FieldsApi {
 
   async hideJobs(ids: number[]): Promise<number[]> {
     await this.enter();
+    this.guestLocked();
     this.select(ids, ids.every((i) => Number.isSafeInteger(i) && i > 0), "ids (job ids)");
     const hit = this.jobs.filter((j) => j.requestedBy === this.email && !j.hiddenAt && ids.includes(j.id) && HIDEABLE.includes(this.view(j).status));
     for (const j of hit) j.hiddenAt = this.now();
@@ -319,6 +347,7 @@ export class MockFieldsApi implements FieldsApi {
 
   async restoreJobs(ids: number[]): Promise<number[]> {
     await this.enter();
+    this.guestLocked();
     this.select(ids, ids.every((i) => Number.isSafeInteger(i) && i > 0), "ids (job ids)");
     const hit = this.jobs.filter((j) => j.requestedBy === this.email && j.hiddenAt && ids.includes(j.id));
     for (const j of hit) j.hiddenAt = null;
@@ -327,6 +356,7 @@ export class MockFieldsApi implements FieldsApi {
 
   async cancelJob(id: number): Promise<Job> {
     await this.enter();
+    this.guestLocked();
     const job = this.jobs.find((j) => j.id === id && j.requestedBy === this.email);
     if (!job) throw new NotFoundError("not found", 404);
     const { status } = this.view(job);
@@ -343,7 +373,7 @@ export class MockFieldsApi implements FieldsApi {
     return this.results
       .filter((r) => {
         const [[x0, y0], , [x1, y1]] = r.cell_geom.coordinates[0];
-        return r.deletedAt === null && x0 <= maxx && x1 >= minx && y0 <= maxy && y1 >= miny && (!variant || r.variant === variant);
+        return this.visible(r) && r.deletedAt === null && x0 <= maxx && x1 >= minx && y0 <= maxy && y1 >= miny && (!variant || r.variant === variant);
       })
       .map(meta);
   }
@@ -352,7 +382,7 @@ export class MockFieldsApi implements FieldsApi {
     await this.enter();
     this.jobs.forEach((j) => this.view(j)); // finish due jobs
     const end = (r: ResultMeta) => r.end_date ?? r.scene_date ?? "";
-    const live = this.results.filter((r) => r.deletedAt === null);
+    const live = this.results.filter((r) => this.visible(r) && r.deletedAt === null);
     const cells = [...new Set(live.map((r) => r.cell))].sort();
     return cells.slice(0, 5000).map((cell) => {
       const rs = live.filter((r) => r.cell === cell).sort((a, b) => end(b).localeCompare(end(a)) || b.id - a.id);
@@ -379,7 +409,7 @@ export class MockFieldsApi implements FieldsApi {
     this.jobs.forEach((j) => this.view(j)); // finish due jobs
     const end = (r: ResultMeta) => r.end_date ?? r.scene_date ?? "";
     return this.results
-      .filter((r) => r.cell === cell && r.deletedAt === null)
+      .filter((r) => this.visible(r) && r.cell === cell && r.deletedAt === null)
       .sort((a, b) => end(b).localeCompare(end(a)) || b.id - a.id)
       .slice(0, 50)
       .map(meta);
@@ -387,20 +417,21 @@ export class MockFieldsApi implements FieldsApi {
 
   async getResult(id: number): Promise<ResultMeta> {
     await this.enter();
-    const r = this.results.find((x) => x.id === id && x.deletedAt === null);
+    const r = this.results.find((x) => x.id === id && x.deletedAt === null && this.visible(x));
     if (!r) throw new NotFoundError("not found", 404);
     return meta(r);
   }
 
   async getFields(id: number): Promise<GeoJSON.FeatureCollection> {
     await this.enter();
-    const r = this.results.find((x) => x.id === id);
+    const r = this.results.find((x) => x.id === id && this.visible(x));
     if (!r) throw new NotFoundError("not found", 404);
     return r.fields;
   }
 
   async getRunLog(resultId: number): Promise<RunLog | null> {
     await this.enter();
+    this.guestLocked();
     return this.results.find((x) => x.id === resultId)?.runLog ?? null;
   }
 
@@ -435,6 +466,7 @@ export class MockFieldsApi implements FieldsApi {
   }
 
   downloadUrl(id: number, format: Download = "geojson"): string {
+    this.guestLocked();
     const r = this.results.find((x) => x.id === id);
     // no GeoPackage or GeoParquet writer in the browser: a stand-in file names what the Worker would send
     if (format !== "geojson") return `data:text/plain,${encodeURIComponent(`mock: fields-${id}.${format} of the pipeline runner`)}`;
@@ -523,6 +555,48 @@ export class MockFieldsApi implements FieldsApi {
 const isFinished = (s: JobStatus) => FINISHED.includes(s);
 
 const meta = ({ fields: _, runLog: __, createdBy: ___, deletedAt: ____, ...r }: StoredResult): ResultMeta => r;
+
+/** Six real-region examples, each with all three methods; createdBy 0 marks the owner's public showcase. */
+const SHOWCASE_POINTS = [
+  { lon: -93.58, lat: 42.03, south: false }, // Iowa
+  { lon: -98.32, lat: 38.48, south: false }, // Kansas
+  { lon: -55.72, lat: -12.52, south: true }, // Mato Grosso
+  { lon: -51.52, lat: -24.52, south: true }, // Paraná
+  { lon: 38.98, lat: 45.04, south: false }, // Krasnodar
+  { lon: 43.02, lat: 45.04, south: false }, // Stavropol
+];
+
+function showcaseResults(): StoredResult[] {
+  const out: StoredResult[] = [];
+  for (const p of SHOWCASE_POINTS) {
+    const { cell, ring } = cellOf(p.lon, p.lat);
+    const start = p.south ? "2024-09-01" : "2025-03-01";
+    const end = p.south ? "2025-03-31" : "2025-09-30";
+    for (const variant of VARIANTS) {
+      const version = modelVersion(variant);
+      const features = fields(cell, ring, variant);
+      const runLog = runLogOf(cell, variant, version, start, end, features.length);
+      out.push({
+        id: out.length + 1,
+        cell,
+        variant,
+        scene_date: null,
+        start_date: start,
+        end_date: end,
+        n_images: modelImages(variant, runLog),
+        model_version: version,
+        cell_geom: { type: "Polygon", coordinates: [ring] },
+        n_fields: features.length,
+        formats: ["parquet", "gpkg"],
+        fields: { type: "FeatureCollection", features },
+        runLog,
+        createdBy: 0,
+        deletedAt: null,
+      });
+    }
+  }
+  return out;
+}
 
 /** The 0.1 degree square of a point: id and closed ring (counter-clockwise from the south-west corner). */
 export function cellOf(lon: number, lat: number): { cell: string; ring: [number, number][] } {
