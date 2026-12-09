@@ -73,6 +73,7 @@ export function MapView({ ref, onPick, onCellClick, onCursor, onView, onCamera, 
   const marker = useRef<maplibregl.Marker | null>(null);
   const shown = useRef<GeoJSON.Polygon | null>(null);
   const pending = useRef<{ meta: ResultMeta; fields: GeoJSON.FeatureCollection } | null>(null);
+  const pendingBox = useRef<Bbox | null>(null);
   const region = useRef<GeoJSON.Feature | null>(null); // the region's border, drawn again once the style is loaded
   // a comparison: a second, non-interactive map over this one with the compared fields, its camera following
   const topDiv = useRef<HTMLDivElement>(null);
@@ -93,6 +94,7 @@ export function MapView({ ref, onPick, onCellClick, onCursor, onView, onCamera, 
       return;
     }
     shown.current = meta.cell_geom;
+    pendingBox.current = null; // opening a result wins over an earlier request to fit the catalogue
     setData(map.current, "fields", fields);
     setData(map.current, "current-cell", { type: "Feature", geometry: meta.cell_geom, properties: {} });
     fitTo(meta.cell_geom);
@@ -179,6 +181,11 @@ export function MapView({ ref, onPick, onCellClick, onCursor, onView, onCamera, 
       },
       fitTo,
       fitBox([w, s, e, n]) {
+        const box: Bbox = [w, s, e, n];
+        if (!loaded.current) {
+          pendingBox.current = box;
+          return;
+        }
         map.current?.fitBounds([[w, s], [e < w ? e + 360 : e, n]], { padding: fitPadding(), duration: 800 });
       },
       showRegion(geometry) {
@@ -224,6 +231,10 @@ export function MapView({ ref, onPick, onCellClick, onCursor, onView, onCamera, 
       if (pending.current) {
         showResult(pending.current.meta, pending.current.fields);
         pending.current = null;
+      } else if (pendingBox.current) {
+        const [w, s, e, n] = pendingBox.current;
+        pendingBox.current = null;
+        m.fitBounds([[w, s], [e < w ? e + 360 : e, n]], { padding: fitPadding(), duration: 800 });
       }
       view();
     });

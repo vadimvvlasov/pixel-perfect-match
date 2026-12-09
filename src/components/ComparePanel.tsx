@@ -8,6 +8,7 @@ import { useCellResults, useFields } from "@/hooks/queries";
 import { formatArea, formatCompactDates, formatPercent, formatResultDates, ru } from "@/i18n/ru";
 import { foundIn } from "@/lib/compare";
 import { fieldStats } from "@/lib/field-stats";
+import { guestVariantName } from "@/lib/variants";
 import type { ResultMeta } from "@/services/api";
 
 export interface ComparePanelProps {
@@ -18,13 +19,14 @@ export interface ComparePanelProps {
   mode: CompareMode;
   onCompare(other: ResultMeta | null): void;
   onMode(mode: CompareMode): void;
+  guest?: boolean;
 }
 
 /** «Сравнить с другим результатом» under a result: another variant or interval of the cell, on the map and in a table. */
-export function ComparePanel({ result, compared, mode, onCompare, onMode }: ComparePanelProps) {
+export function ComparePanel({ result, compared, mode, onCompare, onMode, guest = false }: ComparePanelProps) {
   const [open, setOpen] = useState(false);
   const others = useCellResults(result.cell, open && !compared);
-  if (compared) return <Comparison a={result} b={compared} mode={mode} onMode={onMode} onStop={() => onCompare(null)} />;
+  if (compared) return <Comparison a={result} b={compared} mode={mode} onMode={onMode} onStop={() => onCompare(null)} guest={guest} />;
   const choices = others.data?.filter((r) => r.id !== result.id) ?? [];
   return (
     <div className="compare">
@@ -46,7 +48,7 @@ export function ComparePanel({ result, compared, mode, onCompare, onMode }: Comp
             <div className="compare-choices">
               {choices.map((r) => (
                 <Button key={r.id} variant="ghost" className="compare-choice" data-testid="compare-choice" onClick={() => onCompare(r)}>
-                  <span className="font-mono">{r.variant}</span>
+                  <span className={guest ? undefined : "font-mono"}>{guest ? guestVariantName(r.variant) : r.variant}</span>
                   <span>
                     {formatResultDates(r)} · {r.n_fields ?? 0} {ru.fields}
                   </span>
@@ -60,7 +62,7 @@ export function ComparePanel({ result, compared, mode, onCompare, onMode }: Comp
   );
 }
 
-function Comparison({ a, b, mode, onMode, onStop }: { a: ResultMeta; b: ResultMeta; mode: CompareMode; onMode(m: CompareMode): void; onStop(): void }) {
+function Comparison({ a, b, mode, onMode, onStop, guest = false }: { a: ResultMeta; b: ResultMeta; mode: CompareMode; onMode(m: CompareMode): void; onStop(): void; guest?: boolean }) {
   const fa = useFields(a.id);
   const fb = useFields(b.id);
   const table = useMemo(() => {
@@ -105,7 +107,11 @@ function Comparison({ a, b, mode, onMode, onStop }: { a: ResultMeta; b: ResultMe
               </tr>
             </thead>
             <tbody>
-              <Row label={ru.method} a={<span className="font-mono">{a.variant}</span>} b={<span className="font-mono">{b.variant}</span>} />
+              <Row
+                label={ru.method}
+                a={<span className={guest ? undefined : "font-mono"}>{guest ? guestVariantName(a.variant) : a.variant}</span>}
+                b={<span className={guest ? undefined : "font-mono"}>{guest ? guestVariantName(b.variant) : b.variant}</span>}
+              />
               <Row label={ru.datesRow} a={formatCompactDates(a)} b={formatCompactDates(b)} />
               <Row label={ru.imagesRow} a={a.n_images ?? "—"} b={b.n_images ?? "—"} />
               <Row label={ru.fieldsRow} a={table.sa.count} b={table.sb.count} testid="compare-count" />

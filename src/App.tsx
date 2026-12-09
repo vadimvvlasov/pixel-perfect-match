@@ -6,6 +6,8 @@ import { CursorPill } from "@/components/CursorPill";
 import { ActiveJobs } from "@/components/ActiveJobs";
 import { MapChrome, scaleKm } from "@/components/MapChrome";
 import { MapPalette } from "@/components/MapPalette";
+import { GuestBanner } from "@/components/GuestBanner";
+import { LeadDialog } from "@/components/LeadDialog";
 import { type CompareMode, type MapHandle, MapView } from "@/components/MapView";
 import { NoWebGLNotice } from "@/components/NoWebGLNotice";
 import { type PanelTab, PanelTabPanel, storedTab, storeTab } from "@/components/PanelTabs";
@@ -22,6 +24,7 @@ import { INTERVALS_ENABLED } from "@/config";
 import { defaultVariant } from "@/components/VariantPicker";
 import { fetchResult, useCancelJob, useCatalog, useCreateJob, useJob, useJobs, useMe, useRegions, useVariants } from "@/hooks/queries";
 import { accountLine, errorText, ru } from "@/i18n/ru";
+import { isGuest } from "@/lib/access";
 import { defaultBinWeeks } from "@/lib/bins";
 import { groupCatalog } from "@/lib/catalog";
 import { areaBox, areaOf, regionAt, withoutPrices } from "@/lib/estimate";
@@ -30,9 +33,9 @@ import { isCut } from "@/lib/field-stats";
 import { activeCount, finishedSince, type Seen, seenOf } from "@/lib/job-watch";
 import { askNotifications, notify } from "@/lib/notify";
 import { detailOf, formatRoute, parseRoute, type Route } from "@/lib/route";
-import { type LonLat, viewBoxes } from "@/lib/geo";
+import { formatLatLon, type LonLat, viewBoxes } from "@/lib/geo";
 import { type LayerGroup, RESULTS_MIN_ZOOM } from "@/map/style";
-import { AuthRequiredError, type Bbox, ConflictError, FINISHED, type Job, type ResultMeta, useApi, type VariantId } from "@/services/api";
+import { AuthRequiredError, type Bbox, ConflictError, FINISHED, type Job, RateLimitError, type ResultMeta, useApi, type VariantId } from "@/services/api";
 
 const newQueryClient = () => new QueryClient({ defaultOptions: { queries: { refetchOnWindowFocus: false } } });
 
@@ -98,13 +101,16 @@ function FieldsApp() {
     storeTab(t);
     setDetail(false);
   }, []);
-  const [modal, setModal] = useState<"search" | "help" | null>(null);
+  const [modal, setModal] = useState<"search" | "help" | "lead" | null>(null);
+  const openLead = useCallback(() => setModal("lead"), []);
   // the country or region of «Оценка» chosen by the person; null: the point's region
   const [estimateCode, setEstimateCode] = useState<string | null>(null);
   const [layers, setLayers] = useState<Record<LayerGroup, boolean>>({ fields: true, cells: true, labels: true });
 
   const me = useMe();
-  const jobs = useJobs();
+  const guest = isGuest(me.data);
+  // A guest has no private job list; do not even ask for it (the mock and Worker answer 403).
+  const jobs = useJobs(me.data !== undefined && !guest);
   const job = useJob(followed);
   const createJob = useCreateJob();
   const cancelJob = useCancelJob();
@@ -127,8 +133,34 @@ function FieldsApp() {
   const owner = me.data?.role === "owner"; // deletes and restores results
   const prices = me.data !== undefined && me.data.role !== "tester"; // a tester sees no AWS prices (none until known)
   const catalogShown = useMemo(() => (prices ? variants.data : withoutPrices(variants.data)), [prices, variants.data]);
+  // «Посчитано» is the public demo's home, whatever tab a member used here before.
+  const guestHome = useRef(false);
+  useEffect(() => {
+    if (!guest || guestHome.current) return;
+    guestHome.current = true;
+    if (!linked.result) openTab("catalog");
+  }, [guest, linked, openTab]);
+
+  // Fit every public example once the catalogue is known (MapView keeps a fit requested before its load).
+  const showcaseFitted = useRef(false);
+  useEffect(() => {
+    if (!guest || showcaseFitted.current || linked.result || tab !== "catalog" || detailOpen || !catalog.data?.length) return;
+    const boxes = catalog.data.map((c) => c.bbox);
+    map.current?.fitBox([
+      Math.min(...boxes.map((b) => b[0])),
+      Math.min(...boxes.map((b) => b[1])),
+      Math.max(...boxes.map((b) => b[2])),
+      Math.max(...boxes.map((b) => b[3])),
+    ]);
+    showcaseFitted.current = true;
+  }, [guest, linked, tab, detailOpen, catalog.data]);
+
   const authErrors = [me.error, jobs.error, job.error, createJob.error].filter((e) => e instanceof AuthRequiredError);
-  const auth = authErrors.length > 0;
+  const auth = !guest && authErrors.length > 0;
+  const lockedError = [me.error, jobs.error, job.error, createJob.error].some((e) => e instanceof AuthRequiredError || e instanceof RateLimitError);
+  useEffect(() => {
+    if (guest && lockedError) openLead(); // a locked call slipped through: the same invitation, never an error wall
+  }, [guest, lockedError, openLead]);
   const expired = authErrors.some((e) => e.message === "access expired"); // a tester's key has ended
 
   const place = useCallback((p: LonLat, fly: boolean) => {
@@ -148,11 +180,12 @@ function FieldsApp() {
         setShownCut(fc.features.some(isCut));
         map.current?.showResult(meta, fc);
         if (open) setDetail(true);
-      } catch {
-        toast.error(ru.networkError);
+      } catch (e) {
+        if (guest && (e instanceof AuthRequiredError || e instanceof RateLimitError)) openLead();
+        else toast.error(ru.networkError);
       }
     },
-    [api, qc],
+    [api, qc, guest, openLead],
   );
 
   const view = useRef<Bbox | null>(null);
@@ -228,8 +261,9 @@ function FieldsApp() {
       setCompared(other);
       setCompareMode(mode);
       map.current?.showCompare(fc, mode);
-    } catch {
-      toast.error(ru.networkError);
+    } catch (e) {
+      if (guest && (e instanceof AuthRequiredError || e instanceof RateLimitError)) openLead();
+      else toast.error(ru.networkError);
     }
   }
 
@@ -313,6 +347,10 @@ function FieldsApp() {
   async function submit() {
     if (!point) return;
     setSubmitError("");
+    if (guest) {
+      openLead(); // the demo estimates a point but never creates a job
+      return;
+    }
     askNotifications(); // the first submit: the person may get a notification when the job is done
     try {
       const bin = withBin ? { bin_weeks: binWeeks } : {};
@@ -320,7 +358,8 @@ function FieldsApp() {
       setFollowed(await createJob.mutateAsync({ lon: point.lon, lat: point.lat, ...toRequest(dates), ...bin, ...variant }));
       setDetail(true);
     } catch (e) {
-      if (!(e instanceof AuthRequiredError)) setSubmitError(e instanceof Error ? errorText(e.message) : String(e));
+      if (guest && (e instanceof AuthRequiredError || e instanceof RateLimitError)) openLead();
+      else if (!(e instanceof AuthRequiredError)) setSubmitError(e instanceof Error ? errorText(e.message) : String(e));
     }
   }
 
@@ -368,16 +407,19 @@ function FieldsApp() {
   // The address follows the tab and the job or result shown over it; opening one is a step of the browser's history, so
   // its «Назад» closes it. `address`: what the address shows; `arriving`: a route of the address is being opened, its
   // state is not written back until it is there (a result is fetched first).
-  const route = formatRoute({ tab, job: detailOpen ? followed?.id : undefined, result: detailOpen ? shown?.id : undefined });
+  const route = formatRoute({ tab: guest && tab === "jobs" ? "catalog" : tab, job: detailOpen ? followed?.id : undefined, result: detailOpen ? shown?.id : undefined });
   const address = useRef(location.hash);
   const arriving = useRef(false);
   const goTo = useRef<(r: Route) => Promise<void>>(async () => {});
   goTo.current = async (r) => {
     arriving.current = true;
     try {
-      if (r.tab) setTab(r.tab);
+      if (r.tab) setTab(guest && r.tab === "jobs" ? "catalog" : r.tab);
       if (r.job) {
-        const j = await qc.fetchQuery({ queryKey: ["job", r.job], queryFn: () => api.getJob(r.job!) }).catch(() => null);
+        const j = await qc.fetchQuery({ queryKey: ["job", r.job], queryFn: () => api.getJob(r.job!) }).catch((e) => {
+          if (guest && (e instanceof AuthRequiredError || e instanceof RateLimitError)) openLead();
+          return null;
+        });
         if (j) return select(j, r.result ?? j.result_id);
       }
       if (r.result) await show(r.result);
@@ -422,7 +464,9 @@ function FieldsApp() {
     return () => window.removeEventListener("keydown", onKey);
   }, [newRequest]);
 
-  const busy = createJob.isPending; // a job in progress does not block the next one: the Worker limits how many
+  const busy = !guest && createJob.isPending; // a job in progress does not block the next one: the Worker limits how many
+  const leadRegion = point ? `${formatLatLon(point)}${pointRegion ? ` — ${pointRegion.name_ru}` : ""}` : (pointRegion?.name_ru ?? null);
+  const leadSeason = season !== null ? String(season) : custom ? `${dates.start} — ${dates.end}` : null;
   return (
     <main className={`app-shell snap-${snap} ${collapsed ? "panel-collapsed" : ""}`}>
       <MapView
@@ -444,9 +488,11 @@ function FieldsApp() {
 
       <SidePanel collapsed={collapsed} onCollapsed={setCollapsed} snap={snap} onSnap={setSnap} onNewRequest={newRequest} email={me.data?.email ?? (me.isPending ? ru.loading : null)}
         account={me.data ? accountLine(me.data) : null}
-        active={activeCount(jobs.data)}
+        active={guest ? 0 : activeCount(jobs.data)}
+        guest={guest}
+        banner={guest ? <GuestBanner onLead={openLead} /> : null}
         tabs={auth ? null : { value: tab, onValue: openTab }}
-        strip={!auth && <ActiveJobs jobs={jobs.data} followedId={followed?.id ?? null} onSelect={select} />}
+        strip={!auth && !guest && <ActiveJobs jobs={jobs.data} followedId={followed?.id ?? null} onSelect={select} />}
       >
         {auth ? (
           <div className="auth-notice" data-testid="auth-notice">
@@ -490,6 +536,8 @@ function FieldsApp() {
                     result: shown,
                     downloadUrl: (format) => api.downloadUrl(shown.id, format),
                     compare: { compared, mode: compareMode, onCompare: (r) => compare(r), onMode: (m) => compare(compared, m) },
+                    guest,
+                    onLead: openLead,
                   }
                 }
                 onBack={back}
@@ -518,11 +566,15 @@ function FieldsApp() {
                 busy={busy}
                 onSubmit={submit}
                 error={submitError}
+                guest={guest}
+                regionName={pointRegion?.name_ru ?? null}
+                regionCells={pointRegion?.cells ?? null}
                 inputRef={pointInput}
               />
             </PanelTabPanel>
             <PanelTabPanel value="catalog" tab={detailOpen ? null : tab}>
               <CatalogView
+                guest={guest}
                 estimate={{ regions: regions.data, area, onArea: pickArea, variant: catalogShown?.variants.find((v) => v.id === variantId), prices }}
                 catalog={{
                   catalogue,
@@ -538,9 +590,11 @@ function FieldsApp() {
                 }}
               />
             </PanelTabPanel>
-            <PanelTabPanel value="jobs" tab={detailOpen ? null : tab}>
-              <JobsView jobs={jobs.data} loading={jobs.isPending} failed={jobs.isError} onRetry={() => jobs.refetch()} onSelect={select} onHide={hideJob} />
-            </PanelTabPanel>
+            {!guest && (
+              <PanelTabPanel value="jobs" tab={detailOpen ? null : tab}>
+                <JobsView jobs={jobs.data} loading={jobs.isPending} failed={jobs.isError} onRetry={() => jobs.refetch()} onSelect={select} onHide={hideJob} />
+              </PanelTabPanel>
+            )}
           </>
         )}
       </SidePanel>
@@ -569,7 +623,7 @@ function FieldsApp() {
       <MapPalette
         open={modal === "search"}
         onClose={() => setModal(null)}
-        jobs={jobs.data ?? []}
+        jobs={guest ? [] : (jobs.data ?? [])}
         cells={cells}
         regions={regions.data}
         onPoint={(p) => place(p, true)}
@@ -582,6 +636,7 @@ function FieldsApp() {
         onJob={select}
       />
       {modal === "help" && <ShortcutsDialog onClose={() => setModal(null)} />}
+      {modal === "lead" && <LeadDialog point={point} season={leadSeason} region={leadRegion} onClose={() => setModal(null)} />}
     </main>
   );
 }

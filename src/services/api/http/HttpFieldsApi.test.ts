@@ -46,6 +46,16 @@ describe("HttpFieldsApi", () => {
     expect(recording.downloadUrl(9)).toBe("/api/results/9/fields.geojson?download=1");
   });
 
+  it("posts a lead and accepts an empty 201 answer", async () => {
+    const { api, fetchImpl } = apiAnswering(new Response(null, { status: 201 }));
+    const lead = { name: "Анна", email: "anna@example.com", company: null, region: "Айова", lon: -93.58, lat: 42.03, season: "2025", purpose: "monitoring", comment: null } as const;
+    await api.createLead(lead);
+    const [path, init] = fetchImpl.mock.calls[0] as unknown as [string, RequestInit];
+    expect(path).toBe("/api/leads");
+    expect(init).toMatchObject({ method: "POST", credentials: "same-origin" });
+    expect(JSON.parse(String(init.body))).toEqual(lead);
+  });
+
   it("returns the JSON body (GeoJSON too)", async () => {
     expect(await apiAnswering(json({ email: "a@b.co" })).api.me()).toEqual({ email: "a@b.co" });
     const geo = new Response('{"type":"FeatureCollection","features":[]}', { headers: { "content-type": "application/geo+json" } });

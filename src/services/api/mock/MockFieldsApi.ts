@@ -14,6 +14,7 @@ import { type AppVersion, type Bbox, type CatalogCell, type Download, type Figur
  * `owner`: the owner (no daily limit; deletes and restores results);
  * `runner-offline`: no runner heartbeat, every variant unavailable; jobs wait in the queue (and fail after 24 hours).
  * `gpu-busy`: the runner's GPU is held by something else: sen2sr-da and fieldsr are marked (their jobs still run).
+ * `guest`: the public demo, six showcase cells with every method; calculations, jobs, logs and downloads are locked.
  */
 export type Scenario = "default" | "no-scene" | "flaky" | "auth" | "rate-limited" | "tester" | "owner" | "expired" | "runner-offline" | "gpu-busy" | "guest";
 export const SCENARIOS: readonly Scenario[] = ["default", "no-scene", "flaky", "auth", "rate-limited", "tester", "owner", "expired", "runner-offline", "gpu-busy", "guest"];

@@ -10,6 +10,16 @@ import { MockFieldsApi, SCENARIOS } from "@/services/api/mock/MockFieldsApi";
 
 export const Route = createFileRoute("/")({
   ssr: false,
+  head: () => ({
+    meta: [
+      { title: "Поля по клику — границы полей из космоса" },
+      { name: "description", content: "Откройте примеры границ полей по снимкам Sentinel-2, сравните способы расчёта и оставьте заявку на свой регион." },
+      { property: "og:title", content: "Поля по клику — границы полей из космоса" },
+      { property: "og:description", content: "Готовые примеры полей на спутниковой карте: контуры, площади и сравнение способов расчёта." },
+      { property: "og:type", content: "website" },
+      { name: "twitter:card", content: "summary" },
+    ],
+  }),
   component: Index,
 });
 

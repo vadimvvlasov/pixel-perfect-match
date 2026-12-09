@@ -2,7 +2,7 @@ openapi: 3.1.0
 
 info:
   title: fieldsr-demo API
-  version: 1.4.0
+  version: 1.5.0
   summary: Field boundaries by click - jobs for a point and dates, computed by a runner on the owner's machine.
   description: |
     The contract between the UI (`web/`), the runner (`runner/runner.py`, `runner/fake_runner.py`) and the
@@ -117,6 +117,29 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Me" }
         "403": { $ref: "#/components/responses/Forbidden" }
+
+  /api/leads:
+    post:
+      tags: [people]
+      operationId: createLead
+      summary: Ask for access from the public demo
+      description: |
+        A guest (or anyone) leaves a contact and the region they need. The selected point and season are optional.
+        At most 3 requests per 24 hours from one address.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/LeadRequest" }
+      responses:
+        "201": { description: The request was accepted. }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "429":
+          description: More than 3 requests in 24 hours from one address.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
 
   /api/jobs:
     post:
@@ -897,7 +920,7 @@ components:
         email: { type: string, format: email }
         role:
           type: string
-          enum: [owner, member, tester]
+          enum: [owner, member, tester, guest]
         expires_at:
           type: [string, "null"]
           format: date-time
@@ -1106,6 +1129,23 @@ components:
       type: string
       enum: [queued, locating, waiting_gpu, running, done, failed, no_scene, cancelled]
       description: "`done`, `failed`, `no_scene` and `cancelled` are final; only the person who asked cancels (never the runner)."
+
+    LeadRequest:
+      type: object
+      required: [name, email, company, region, lon, lat, season, purpose, comment]
+      additionalProperties: false
+      properties:
+        name: { type: string, minLength: 1 }
+        email: { type: string, format: email }
+        company: { type: [string, "null"] }
+        region:
+          type: [string, "null"]
+          description: Free text, prefilled "lat, lon — Region" from the selected point.
+        lon: { type: [number, "null"], minimum: -180, maximum: 180 }
+        lat: { type: [number, "null"], minimum: -90, maximum: 90 }
+        season: { type: [string, "null"], examples: ["2024"] }
+        purpose: { type: string, enum: [monitoring, insurance, cadastre, research, other] }
+        comment: { type: [string, "null"] }
 
     JobRequest:
       type: object

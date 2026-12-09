@@ -3,6 +3,7 @@ import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { formatFiguresLong, ru } from "@/i18n/ru";
 import type { VariantCatalog, VariantId } from "@/services/api";
+import { guestVariantDescription, guestVariantName } from "@/lib/variants";
 import { runnerOffline } from "./VariantPicker";
 
 export interface ModelLineProps {
@@ -10,6 +11,7 @@ export interface ModelLineProps {
   catalog: VariantCatalog | undefined;
   failed: boolean;
   variantId: VariantId | null;
+  guest?: boolean;
 }
 
 /**
@@ -17,7 +19,7 @@ export interface ModelLineProps {
  * figures). What a person must know without opening «Подробнее» is here too: the runner is offline, the GPU is busy,
  * the catalog did not load.
  */
-export function ModelLine({ catalog, failed, variantId }: ModelLineProps) {
+export function ModelLine({ catalog, failed, variantId, guest = false }: ModelLineProps) {
   if (!catalog && failed)
     return (
       <p className="submit-hint" data-testid="variants-failed">
@@ -25,24 +27,24 @@ export function ModelLine({ catalog, failed, variantId }: ModelLineProps) {
       </p>
     );
   const chosen = catalog?.variants.find((v) => v.id === variantId);
-  const name = (variantId && ru.modelName[variantId]) ?? chosen?.title ?? "…";
+  const name = (variantId && (guest ? guestVariantName(variantId) : ru.modelName[variantId])) ?? chosen?.title ?? "…";
   return (
     <>
       <div className="model-line" data-testid="model-line">
         <Cpu />
         <span>
-          {ru.model}: <span data-testid="model-name">{name}</span>
+          {guest ? ru.method : ru.model}: <span data-testid="model-name">{name}</span>
         </span>
         {variantId && (
           <Popover>
             <PopoverTrigger asChild>
-              <Button variant="ghost" size="icon" className="model-info" aria-label={ru.modelAbout} title={ru.modelAbout}>
+              <Button variant="ghost" size="icon" className="model-info" aria-label={guest ? ru.methodAbout : ru.modelAbout} title={guest ? ru.methodAbout : ru.modelAbout}>
                 <Info />
               </Button>
             </PopoverTrigger>
             <PopoverContent className="model-about" data-testid="quality-note">
-              {ru.qualityNote[variantId]}
-              {chosen?.figures && (
+              {guest ? guestVariantDescription(variantId) : ru.qualityNote[variantId]}
+              {!guest && chosen?.figures && (
                 <span className="block mt-1" data-testid="figures-note">
                   {formatFiguresLong(chosen.figures)}
                 </span>
@@ -51,12 +53,12 @@ export function ModelLine({ catalog, failed, variantId }: ModelLineProps) {
           </Popover>
         )}
       </div>
-      {catalog && runnerOffline(catalog) ? (
+      {!guest && catalog && runnerOffline(catalog) ? (
         <p className="variant-offline" data-testid="runner-offline">
           {ru.runnerOffline}
         </p>
       ) : (
-        chosen?.gpu_busy && (
+        !guest && chosen?.gpu_busy && (
           <p className="variant-offline" data-testid="model-gpu-busy">
             {ru.gpuBusy}
           </p>

@@ -1,10 +1,11 @@
-import { ArrowDownToLine, Check, Copy } from "lucide-react";
+import { ArrowDownToLine, Check, Copy, LockKeyhole } from "lucide-react";
 import { useState } from "react";
 import { ComparePanel, type ComparePanelProps } from "@/components/ComparePanel";
 import { RunLogPanel } from "@/components/RunLogPanel";
 import { Button } from "@/components/ui/button";
 import { useFields } from "@/hooks/queries";
 import { type FieldStats, fieldStats, SIZE_CLASSES } from "@/lib/field-stats";
+import { guestVariantName } from "@/lib/variants";
 import { formatArea, formatResultDates, ru } from "@/i18n/ru";
 import type { Download, ResultMeta } from "@/services/api";
 
@@ -17,10 +18,14 @@ export function ResultCard({
   result,
   downloadUrl,
   compare,
+  guest = false,
+  onLead,
 }: {
   result: ResultMeta;
   downloadUrl: (format: Download) => string;
   compare?: Omit<ComparePanelProps, "result">;
+  guest?: boolean;
+  onLead?(): void;
 }) {
   const fields = useFields(result.id);
   const stats = fields.data ? fieldStats(fields.data) : null;
@@ -39,21 +44,36 @@ export function ResultCard({
       </div>
       {stats && stats.count > 0 && <ResultStats stats={stats} />}
       <div className="job-meta" data-testid="result-method">
-        {ru.method} <span className="font-mono">{result.variant}</span> ·{" "}
-        <span className="whitespace-nowrap">
-          {ru.version} <span className="font-mono">{result.model_version}</span>
-          <CopyButton text={result.model_version} />
-        </span>
+        {ru.method} <span className={guest ? undefined : "font-mono"}>{guest ? guestVariantName(result.variant) : result.variant}</span>
+        {!guest && (
+          <>
+            {" · "}
+            <span className="whitespace-nowrap">
+              {ru.version} <span className="font-mono">{result.model_version}</span>
+              <CopyButton text={result.model_version} />
+            </span>
+          </>
+        )}
       </div>
-      <Downloads formats={DOWNLOADS.filter((f) => f === "geojson" || result.formats?.includes(f))} url={downloadUrl} />
+      {guest ? <LockedDownloads onLead={onLead} /> : <Downloads formats={DOWNLOADS.filter((f) => f === "geojson" || result.formats?.includes(f))} url={downloadUrl} />}
       {/* keyed to start folded for another result; keys of siblings must differ, or React keeps the old one too */}
-      <RunLogPanel key={`run-log-${result.id}`} resultId={result.id} />
-      {compare && <ComparePanel key={`compare-${result.id}`} result={result} {...compare} />}
+      {!guest && <RunLogPanel key={`run-log-${result.id}`} resultId={result.id} />}
+      {compare && <ComparePanel key={`compare-${result.id}`} result={result} guest={guest} {...compare} />}
     </section>
   );
 }
 
 const DOWNLOADS: readonly Download[] = ["geojson", "gpkg", "parquet"];
+
+/** Downloads stay visible in the demo, but lead to an access request instead of a file. */
+function LockedDownloads({ onLead }: { onLead?(): void }) {
+  return (
+    <div className="result-downloads locked-downloads" data-testid="downloads">
+      <span className="result-downloads-label"><LockKeyhole size={13} />{ru.guestDownloads}</span>
+      <Button variant="secondary" size="sm" data-testid="lead-cta" onClick={onLead}>{ru.leadCta}</Button>
+    </div>
+  );
+}
 
 /** GeoJSON always; fieldsr's GeoParquet and a GeoPackage of it when the runner uploaded them (pipeline results). */
 function Downloads({ formats, url }: { formats: Download[]; url: (format: Download) => string }) {

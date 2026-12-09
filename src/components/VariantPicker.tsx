@@ -1,6 +1,7 @@
 import { Skeleton } from "@/components/ui/skeleton";
 import { formatFiguresShort, ru } from "@/i18n/ru";
 import { cn } from "@/lib/utils";
+import { guestVariantDescription, guestVariantName } from "@/lib/variants";
 import type { VariantCatalog, VariantId } from "@/services/api";
 
 export interface VariantPickerProps {
@@ -10,6 +11,7 @@ export interface VariantPickerProps {
   /** The chosen variant (the catalog's default until the person picks another). */
   value: VariantId | null;
   onChange(id: VariantId): void;
+  guest?: boolean;
 }
 
 /** The runner has not sent a heartbeat for a while: nothing is computed now, a job waits in the queue. */
@@ -34,7 +36,7 @@ export function variantError(c: VariantCatalog | undefined, id: VariantId | null
  * Each card has fieldsr's figures of its version in a line (quality S, a season cell's time, the AWS cost), or says
  * that version is not measured yet. The chosen one's in full, the offline runner and a failed catalog: `ModelLine`.
  */
-export function VariantPicker({ catalog, failed, value, onChange }: VariantPickerProps) {
+export function VariantPicker({ catalog, failed, value, onChange, guest = false }: VariantPickerProps) {
   if (!catalog)
     return failed ? null : ( // ModelLine says the catalog failed
       <div className="variant-list">
@@ -62,11 +64,11 @@ export function VariantPicker({ catalog, failed, value, onChange }: VariantPicke
             />
             <span className="variant-head">
               <span className={`variant-dot variant-dot-${v.id}`} />
-              <span className="variant-title">{v.title}</span>
+              <span className="variant-title">{guest ? guestVariantName(v.id) : v.title}</span>
               {v.default && <span className="variant-badge">{ru.variantDefault}</span>}
             </span>
             <span className="variant-about" id={`variant-${v.id}-about`}>
-              {v.description}
+              {guest ? guestVariantDescription(v.id) : v.description}
             </span>
             {v.figures ? (
               <span className="variant-figures" data-testid="variant-figures">
@@ -80,8 +82,8 @@ export function VariantPicker({ catalog, failed, value, onChange }: VariantPicke
               )
             )}
             <span className="variant-meta">
-              <span className="font-mono">{v.id}</span>
-              {v.version && (
+              {!guest && <span className="font-mono">{v.id}</span>}
+              {!guest && v.version && (
                 <>
                   {" · "}
                   {ru.version} <span className="font-mono">{v.version}</span>
@@ -89,13 +91,13 @@ export function VariantPicker({ catalog, failed, value, onChange }: VariantPicke
               )}
               {v.unavailable_reason && !offline && (
                 <span className="variant-reason" data-testid="variant-reason">
-                  {" · "}
+                  {!guest && " · "}
                   {ru.unavailable[v.unavailable_reason]}
                 </span>
               )}
               {v.gpu_busy && (
                 <span className="variant-reason" data-testid="variant-gpu-busy">
-                  {" · "}
+                  {!guest && " · "}
                   {ru.gpuBusy}
                 </span>
               )}

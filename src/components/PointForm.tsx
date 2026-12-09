@@ -1,8 +1,8 @@
-import { ArrowUpRight, CalendarDays, Clock3, Cpu, Crosshair, Loader2, MapPin, Sparkles } from "lucide-react";
+import { ArrowUpRight, CalendarDays, Clock3, Cpu, Crosshair, Grid2X2, Loader2, MapPin, Sparkles } from "lucide-react";
 import { type Ref, useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { formatCellPrice, ru } from "@/i18n/ru";
+import { formatCellPrice, formatCells, formatDuration, ru } from "@/i18n/ru";
 import { type Dates, type Hemisphere, datesError } from "@/lib/dates";
 import { priceOf, runpodPriceOf } from "@/lib/estimate";
 import { formatLatLon as fmt, type LonLat, parseCoords } from "@/lib/geo";
@@ -45,6 +45,11 @@ export interface PointFormProps {
   onSubmit(): void;
   /** Why the last submit failed ("" when it did not). */
   error: string;
+  /** The public demo: the submit opens a lead request, never creates a job. */
+  guest?: boolean;
+  /** The point's region, for the value estimate shown before the request. */
+  regionName?: string | null;
+  regionCells?: number | null;
   inputRef?: Ref<HTMLInputElement>;
 }
 
@@ -54,7 +59,7 @@ export interface PointFormProps {
  * расчёта»). With intervals off (a rollback) "Когда" is one date, as before the season.
  */
 export function PointForm(props: PointFormProps) {
-  const { point, onPoint, dates, onDates, intervalsEnabled, binWeeks, binAuto, onBinWeeks, busy, onSubmit, error, inputRef } = props;
+  const { point, onPoint, dates, onDates, intervalsEnabled, binWeeks, binAuto, onBinWeeks, busy, onSubmit, error, inputRef, guest = false } = props;
   const { catalog, catalogFailed, variantId, onVariant, season, hemisphere, onSeason, prices = true } = props;
   const [text, setText] = useState("");
   const [unreadable, setUnreadable] = useState(false);
@@ -75,7 +80,7 @@ export function PointForm(props: PointFormProps) {
   const aws = priceOf(1, figures);
   const runpod = runpodPriceOf(1, figures);
   const dateError = datesError(dates);
-  const reason = busy ? ru.calculating : !point ? ru.choosePoint : (dateError ?? variantError(catalog, variantId) ?? "");
+  const reason = busy ? ru.calculating : !point ? ru.choosePoint : (dateError ?? (guest ? null : variantError(catalog, variantId)) ?? "");
   return (
     <>
       <section>
@@ -127,7 +132,7 @@ export function PointForm(props: PointFormProps) {
         )}
       </section>
 
-      <ModelLine catalog={catalog} failed={catalogFailed} variantId={variantId} />
+      <ModelLine catalog={catalog} failed={catalogFailed} variantId={variantId} guest={guest} />
 
       <MoreOptions>
         {intervalsEnabled && (
@@ -146,9 +151,17 @@ export function PointForm(props: PointFormProps) {
             <Cpu />
             <Term id="method">{ru.method}</Term>
           </h2>
-          <VariantPicker catalog={catalog} failed={catalogFailed} value={variantId} onChange={onVariant} />
+          <VariantPicker catalog={catalog} failed={catalogFailed} value={variantId} onChange={onVariant} guest={guest} />
         </section>
       </MoreOptions>
+
+      {guest && point && (
+        <div className="guest-point-estimate" data-testid="guest-point-estimate">
+          <span><Grid2X2 />{ru.guestCell}</span>
+          {props.regionName && <span>{props.regionName}: {formatCells(props.regionCells ?? 0)}</span>}
+          {figures?.time_x99 && <span>{ru.guestCellTime(formatDuration(figures.time_x99.cold_s))}</span>}
+        </div>
+      )}
 
       <div className="submit-area">
         <Tooltip>
@@ -156,7 +169,7 @@ export function PointForm(props: PointFormProps) {
             <div tabIndex={reason ? 0 : -1}>
               <Button className="submit-button" data-testid="submit" disabled={!!reason} onClick={onSubmit}>
                 {busy ? <Loader2 className="animate-spin" /> : <Sparkles />}
-                {ru.submit}
+                {guest ? ru.guestSubmit : ru.submit}
                 {!busy && <ArrowUpRight className="ml-auto" />}
               </Button>
             </div>
@@ -170,7 +183,7 @@ export function PointForm(props: PointFormProps) {
         )}
         <div className="submit-hint">
           <Clock3 />
-          {ru.progress}
+          {guest ? ru.guestSubmitHint : ru.progress}
         </div>
         {error && <div className="error-text">{error}</div>}
       </div>
