@@ -87,9 +87,9 @@ export function LeadDialog({ point, season, region, onClose }: LeadDialogProps) 
                 {ru.leadCompany}
                 <input className="field-input" name="company" autoComplete="organization" />
               </label>
-              <label>
+              <label htmlFor="lead-purpose">
                 {ru.leadPurpose}
-                <select className="field-input" name="purpose" defaultValue="monitoring">
+                <select id="lead-purpose" className="field-input" name="purpose" defaultValue="monitoring">
                   <option value="monitoring">{ru.leadPurposes.monitoring}</option>
                   <option value="insurance">{ru.leadPurposes.insurance}</option>
                   <option value="cadastre">{ru.leadPurposes.cadastre}</option>

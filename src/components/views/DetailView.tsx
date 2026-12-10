@@ -27,7 +27,11 @@ export function DetailView({ job, result, onBack, onDelete, onHide }: DetailView
   const hideable = !result && job !== null && HIDEABLE.includes(job.job.status);
   const heading = useRef<HTMLHeadingElement>(null);
   const opened = `${job?.job.id ?? ""}:${result?.result.id ?? ""}`;
-  useEffect(() => heading.current?.focus({ preventScroll: true }), [opened]);
+  useEffect(() => {
+    const content = heading.current?.closest(".panel-content");
+    if (content) content.scrollTop = 0; // on the phone's sheet, do not inherit the catalogue's scrolled position
+    heading.current?.focus({ preventScroll: true });
+  }, [opened]);
   return (
     <div className="detail-view" data-testid="detail-view">
       <div className="detail-bar">

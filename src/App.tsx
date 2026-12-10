@@ -138,8 +138,13 @@ function FieldsApp() {
   useEffect(() => {
     if (!guest || guestHome.current) return;
     guestHome.current = true;
-    if (!linked.result) openTab("catalog");
-  }, [guest, linked, openTab]);
+    if (linked.result) {
+      if (tab === "jobs") {
+        setTab("catalog"); // the route effect keeps the shared result; only the hidden tab under it changes
+        storeTab("catalog");
+      }
+    } else openTab("catalog");
+  }, [guest, linked, tab, openTab]);
 
   // Fit every public example once the catalogue is known (MapView keeps a fit requested before its load).
   const showcaseFitted = useRef(false);

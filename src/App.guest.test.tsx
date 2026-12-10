@@ -66,6 +66,17 @@ describe("Guest demo", () => {
     expect(screen.queryByRole("link", { name: "Выйти" })).toBeNull();
   });
 
+  it("a shared result over a previously stored jobs tab goes back to the guest home, never a blank jobs panel", async () => {
+    localStorage.setItem("fieldsr.panel-tab", "jobs");
+    location.hash = "#result=1";
+    renderGuest();
+    expect(await screen.findByTestId("result-panel")).toBeInTheDocument();
+    await userEvent.click(screen.getByTestId("detail-back"));
+    await waitFor(() => expect(screen.getByRole("tab", { name: "Посчитано" })).toHaveAttribute("aria-selected", "true"));
+    expect(screen.queryByRole("tab", { name: /Мои расчёты/ })).toBeNull();
+    expect(screen.getByTestId("guest-intro")).toBeVisible();
+  });
+
   it("shows fields, figures, histogram and neutral method comparison; logs, versions, deletion and files stay locked", async () => {
     renderGuest();
     await home();
