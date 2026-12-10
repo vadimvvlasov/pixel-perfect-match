@@ -2247,6 +2247,16 @@ kbd {
   color: var(--muted-foreground);
   font-size: 11px;
 }
+.lead-form .lead-consent {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  font-size: 12px;
+  line-height: 1.5;
+}
+.lead-consent input { margin-top: 3px; accent-color: var(--primary); flex-shrink: 0; }
+.lead-form [aria-invalid="true"] { border-color: var(--destructive); }
+.lead-form .error-text { margin: 0; }
 .lead-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -2307,7 +2317,15 @@ kbd {
     grid-template-columns: 1fr;
   }
   .lead-dialog {
-    padding: 20px;
+    inset: 0;
+    width: 100%;
+    max-width: none;
+    height: 100dvh;
+    max-height: 100dvh;
+    transform: none;
+    border-radius: 0;
+    align-content: start;
+    padding: max(24px, env(safe-area-inset-top)) 20px max(24px, env(safe-area-inset-bottom));
   }
   .side-panel.snap-peek .guest-banner,
   .side-panel.snap-peek .guest-banner-collapsed {

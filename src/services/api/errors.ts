@@ -11,7 +11,9 @@ export class ApiError extends Error {
 }
 
 /** 400: the request was invalid; the message says what is expected. */
-export class ValidationError extends ApiError {}
+export class ValidationError extends ApiError {
+  constructor(message: string, status: number, readonly field?: string) { super(message, status); }
+}
 /** 403, or an HTML page instead of JSON (the session expired and something answered with a login page). */
 export class AuthRequiredError extends ApiError {}
 /** 404: no such job or result (or someone else's). */

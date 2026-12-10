@@ -2,6 +2,7 @@ import { AuthRequiredError, ConflictError, NetworkError, NotFoundError, RateLimi
 import type { FieldsApi } from "../FieldsApi";
 import { dateWindow } from "@/lib/dates";
 import { ringAreaHa } from "@/lib/geo";
+import { leadSchema } from "@/lib/leads";
 import type { RegionsFile } from "@/lib/regions";
 import { type AppVersion, type Bbox, type CatalogCell, type Download, type Figures, FINISHED, HIDEABLE, type Job, type JobRequest, type JobStatus, type LeadRequest, MAX_BIN_WEEKS, type Me, type Place, type Role, type ResultMeta, type RunLog, type RunStage, STAGES as JOB_STAGES, VARIANTS, type VariantCatalog, type VariantId } from "../types";
 
@@ -157,7 +158,7 @@ interface StoredJob {
 export class MockFieldsApi implements FieldsApi {
   private jobs: StoredJob[] = [];
   private results: StoredResult[] = [];
-  private leads: { at: number }[] = [];
+  private leads: { at: number; lead: LeadRequest }[] = [];
   private calls = 0;
   private readonly scenario: Scenario;
   private readonly now: () => number;
@@ -261,14 +262,15 @@ export class MockFieldsApi implements FieldsApi {
   }
 
   async createLead(lead: LeadRequest): Promise<void> {
-    await this.enter();
-    if (!lead.name.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(lead.email)) throw new ValidationError("name and a valid email are required", 400);
-    if (!["monitoring", "insurance", "cadastre", "research", "other"].includes(lead.purpose)) throw new ValidationError("unknown purpose", 400);
-    if (lead.lon !== null && (!Number.isFinite(lead.lon) || Math.abs(lead.lon) > 180)) throw new ValidationError("lon out of range", 400);
-    if (lead.lat !== null && (!Number.isFinite(lead.lat) || Math.abs(lead.lat) > 90)) throw new ValidationError("lat out of range", 400);
+    const parsed = leadSchema.safeParse(lead);
+    if (!parsed.success) {
+      const issue = parsed.error.issues[0];
+      throw new ValidationError(issue?.message ?? "Invalid lead", 400, String(issue?.path[0] ?? "name"));
+    }
+    await new Promise((resolve) => setTimeout(resolve, 600));
     this.leads = this.leads.filter((l) => l.at > this.now() - DAY_MS);
-    if (this.leads.length >= 3) throw new RateLimitError("at most 3 leads per 24 hours", 429);
-    this.leads.push({ at: this.now() });
+    if (this.scenario === "rate-limited" || this.leads.length >= 3) throw new RateLimitError("at most 3 leads per 24 hours", 429);
+    this.leads.push({ at: this.now(), lead: parsed.data });
   }
 
   async createJob(r: JobRequest): Promise<Job> {

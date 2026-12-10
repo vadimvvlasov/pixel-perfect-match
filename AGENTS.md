@@ -54,3 +54,4 @@ diffs of the same files, so keep the file layout and names.
 - A variant (`sen2sr-da`, `tci-da`, `fieldsr-cpu`) is the API's word; a React prop holding one is `variantId`
   (`variant` is shadcn's style prop). The UI calls it «Способ расчёта».
 - Pure logic lives in `src/lib/` with unit tests next to it (`npm test`); keep them passing.
+- Share lead schemas between the form and mock service boundary so validation rules cannot diverge; consent and honeypot remain form-only, preserving the API contract.

@@ -25,6 +25,7 @@ import { defaultVariant } from "@/components/VariantPicker";
 import { fetchResult, useCancelJob, useCatalog, useCreateJob, useJob, useJobs, useMe, useRegions, useVariants } from "@/hooks/queries";
 import { accountLine, errorText, ru } from "@/i18n/ru";
 import { isGuest } from "@/lib/access";
+import { storedLeadSent } from "@/lib/leads";
 import { defaultBinWeeks } from "@/lib/bins";
 import { groupCatalog } from "@/lib/catalog";
 import { areaBox, areaOf, regionAt, withoutPrices } from "@/lib/estimate";
@@ -103,6 +104,7 @@ function FieldsApp() {
   }, []);
   const [modal, setModal] = useState<"search" | "help" | "lead" | null>(null);
   const openLead = useCallback(() => setModal("lead"), []);
+  const [leadSent, setLeadSent] = useState(storedLeadSent);
   // the country or region of «Оценка» chosen by the person; null: the point's region
   const [estimateCode, setEstimateCode] = useState<string | null>(null);
   const [layers, setLayers] = useState<Record<LayerGroup, boolean>>({ fields: true, cells: true, labels: true });
@@ -495,7 +497,8 @@ function FieldsApp() {
         account={me.data ? accountLine(me.data) : null}
         active={guest ? 0 : activeCount(jobs.data)}
         guest={guest}
-        banner={guest ? <GuestBanner onLead={openLead} /> : null}
+        banner={guest ? <GuestBanner onLead={openLead} sent={leadSent} /> : null}
+        onLead={openLead}
         tabs={auth ? null : { value: tab, onValue: openTab }}
         strip={!auth && !guest && <ActiveJobs jobs={jobs.data} followedId={followed?.id ?? null} onSelect={select} />}
       >
@@ -639,9 +642,10 @@ function FieldsApp() {
         onRegion={chooseRegion}
         onPlace={(p) => map.current?.fitBox(p.bbox)}
         onJob={select}
+        onLead={openLead}
       />
       {modal === "help" && <ShortcutsDialog onClose={() => setModal(null)} />}
-      {modal === "lead" && <LeadDialog point={point} season={leadSeason} region={leadRegion} onClose={() => setModal(null)} />}
+      {modal === "lead" && <LeadDialog point={point} season={leadSeason} region={leadRegion} onSent={() => setLeadSent(true)} onClose={() => setModal(null)} />}
     </main>
   );
 }
