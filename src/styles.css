@@ -2323,6 +2323,7 @@ kbd {
     height: 100dvh;
     max-height: 100dvh;
     transform: none;
+    translate: none;
     border-radius: 0;
     align-content: start;
     padding: max(24px, env(safe-area-inset-top)) 20px max(24px, env(safe-area-inset-bottom));

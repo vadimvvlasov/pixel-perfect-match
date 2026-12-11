@@ -1,4 +1,4 @@
-import { ApiError, AuthRequiredError, errorFor, NetworkError, NotFoundError } from "../errors";
+import { ApiError, AuthRequiredError, errorFor, NetworkError, NotFoundError, ValidationError } from "../errors";
 import type { FieldsApi } from "../FieldsApi";
 import { REGIONS_URL, type RegionsFile } from "@/lib/regions";
 import type { AppVersion, Bbox, CatalogCell, Download, Job, JobRequest, LeadRequest, Me, Place, ResultMeta, RunLog, VariantCatalog, VariantId } from "../types";
@@ -44,6 +44,7 @@ export class HttpFieldsApi implements FieldsApi {
     if (!json && res.ok) throw new AuthRequiredError("нет доступа: войдите заново", res.status); // a login page
     if (!res.ok) {
       const body = json ? await res.json().catch(() => ({})) : {};
+      if (res.status === 400 && typeof body.field === "string") throw new ValidationError(typeof body.error === "string" ? body.error : "Invalid request", 400, body.field);
       throw errorFor(res.status, typeof body.error === "string" ? body.error : `${res.status} ${res.statusText}`.trim());
     }
     try {

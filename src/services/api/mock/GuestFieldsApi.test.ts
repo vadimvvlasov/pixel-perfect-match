@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { AuthRequiredError, NotFoundError, RateLimitError } from "../errors";
+import { AuthRequiredError, NotFoundError, RateLimitError, ValidationError } from "../errors";
 import type { LeadRequest } from "../types";
 import { MockFieldsApi } from "./MockFieldsApi";
 
@@ -49,10 +49,20 @@ describe("MockFieldsApi guest scenario", () => {
 
   it("accepts a lead, validates it, and allows three per day", async () => {
     const api = new MockFieldsApi({ scenario: "guest" });
-    await expect(api.createLead({ ...LEAD, email: "bad" })).rejects.toThrow("valid email");
+    await expect(api.createLead({ ...LEAD, email: "bad" })).rejects.toMatchObject({ field: "email" });
     await api.createLead(LEAD);
     await api.createLead(LEAD);
     await api.createLead(LEAD);
     await expect(api.createLead(LEAD)).rejects.toBeInstanceOf(RateLimitError);
+  });
+
+  it("rejects comments longer than 1000 characters at the service boundary", async () => {
+    const api = new MockFieldsApi();
+    await expect(api.createLead({ ...LEAD, comment: "x".repeat(1001) })).rejects.toBeInstanceOf(ValidationError);
+    await expect(api.createLead({ ...LEAD, comment: "x".repeat(1000) })).resolves.toBeUndefined();
+  });
+
+  it("the rate-limited scenario rejects a valid lead", async () => {
+    await expect(new MockFieldsApi({ scenario: "rate-limited" }).createLead(LEAD)).rejects.toBeInstanceOf(RateLimitError);
   });
 });

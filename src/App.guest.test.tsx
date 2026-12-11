@@ -129,12 +129,14 @@ describe("Guest demo", () => {
     expect(createJob).not.toHaveBeenCalled();
     expect(screen.getByTestId("lead-context")).toHaveTextContent("42.03000, -93.58000");
     expect(screen.getByTestId("lead-context")).toHaveTextContent(String(lastSeason("north")));
-    expect(within(screen.getByTestId("lead-dialog")).getByLabelText("Регион")).toHaveValue("42.03000, -93.58000 — Айова");
+    expect(within(screen.getByTestId("lead-dialog")).getByLabelText("Регион или точка")).toHaveValue("42.03000, -93.58000 — Айова");
     await userEvent.type(screen.getByLabelText("Имя"), "Анна");
-    await userEvent.type(screen.getByLabelText("Почта"), "anna@example.com");
-    await userEvent.selectOptions(screen.getByLabelText("Для чего нужны поля"), "research");
+    await userEvent.type(screen.getByLabelText("Email"), "anna@example.com");
+    await userEvent.selectOptions(screen.getByLabelText("Задача"), "research");
+    await userEvent.click(screen.getByRole("checkbox"));
     await userEvent.click(screen.getByTestId("lead-submit"));
-    expect(await screen.findByTestId("lead-success")).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByTestId("lead-dialog")).toBeNull());
+    expect(screen.getByTestId("guest-banner")).toHaveTextContent("Заявка отправлена");
     expect(createLead).toHaveBeenCalledWith(expect.objectContaining({
       name: "Анна",
       email: "anna@example.com",
@@ -146,5 +148,20 @@ describe("Guest demo", () => {
     }));
     expect(createJob).not.toHaveBeenCalled();
     expect(screen.queryAllByTestId("history-item")).toHaveLength(0);
+  });
+
+  it("opens the form from the banner, account menu and keyboard palette", async () => {
+    renderGuest();
+    await home();
+    await userEvent.click(within(screen.getByTestId("guest-banner")).getByRole("button", { name: "Оставить заявку" }));
+    expect(screen.getByTestId("lead-form")).toBeInTheDocument();
+    await userEvent.keyboard("{Escape}");
+    await userEvent.click(screen.getByTestId("account-menu"));
+    await userEvent.click(screen.getByTestId("account-lead"));
+    expect(screen.getByTestId("lead-form")).toBeInTheDocument();
+    await userEvent.keyboard("{Escape}");
+    await userEvent.keyboard("{Control>}k{/Control}");
+    await userEvent.click(screen.getByTestId("palette-lead"));
+    expect(screen.getByTestId("lead-form")).toBeInTheDocument();
   });
 });

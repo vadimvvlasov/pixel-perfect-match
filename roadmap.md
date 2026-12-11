@@ -8,6 +8,6 @@
 
 # D2 Lead form
 
-- [ ] Extend validation, consent, honeypot, prefill and accessible field errors.
-- [ ] Add account/palette entry points, persistent confirmation, toast and full phone sheet.
-- [ ] Verify mock timing, all three outcomes, CTA flows and phone layout; run tests.
+- [x] Extend validation, consent, honeypot, prefill and accessible field errors.
+- [x] Add account/palette entry points, persistent confirmation, toast and full phone sheet.
+- [x] Verify mock timing, all three outcomes, CTA flows and phone layout; run tests.

@@ -56,6 +56,12 @@ describe("HttpFieldsApi", () => {
     expect(JSON.parse(String(init.body))).toEqual(lead);
   });
 
+  it("preserves the validation field returned with a lead error", async () => {
+    const { api } = apiAnswering(json({ error: "Email is invalid", field: "email" }, 400));
+    const lead = { name: "Анна", email: "anna@example.com", company: null, region: null, lon: null, lat: null, season: null, purpose: "monitoring", comment: null } as const;
+    await expect(api.createLead(lead)).rejects.toMatchObject({ field: "email", message: "Email is invalid", status: 400 });
+  });
+
   it("returns the JSON body (GeoJSON too)", async () => {
     expect(await apiAnswering(json({ email: "a@b.co" })).api.me()).toEqual({ email: "a@b.co" });
     const geo = new Response('{"type":"FeatureCollection","features":[]}', { headers: { "content-type": "application/geo+json" } });
