@@ -11,3 +11,9 @@
 - [x] Extend validation, consent, honeypot, prefill and accessible field errors.
 - [x] Add account/palette entry points, persistent confirmation, toast and full phone sheet.
 - [x] Verify mock timing, all three outcomes, CTA flows and phone layout; run tests.
+
+# D3 Entry page and About
+
+- [ ] Build a static entry page with satellite still, links and native key form.
+- [ ] Add About to hash navigation and all three entry points.
+- [ ] Verify no-JS entry, desktop/phone, accessibility and tests.
