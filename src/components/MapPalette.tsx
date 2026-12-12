@@ -1,4 +1,4 @@
-import { ArrowUpRight, Building2, History, Map as MapIcon, MapPin, Send } from "lucide-react";
+import { ArrowUpRight, Building2, History, Info, Map as MapIcon, MapPin, Send } from "lucide-react";
 import { useState } from "react";
 import { Command, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
@@ -26,13 +26,14 @@ export interface MapPaletteProps {
   onPlace(place: Place): void;
   onJob(job: Job): void;
   onLead?(): void;
+  onAbout?(): void;
 }
 
 /**
  * ⌘K: paste or type coordinates and go there, find a computed cell by id, a state or region by name (local) or a town
  * (Photon), or reopen a recent request.
  */
-export function MapPalette({ open, onClose, jobs, cells, regions, onPoint, onCell, onRegion, onPlace, onJob, onLead }: MapPaletteProps) {
+export function MapPalette({ open, onClose, jobs, cells, regions, onPoint, onCell, onRegion, onPlace, onJob, onLead, onAbout }: MapPaletteProps) {
   const [search, setSearch] = useState("");
   const point = parseCoords(search);
   const q = search.trim().toLowerCase();
@@ -56,6 +57,7 @@ export function MapPalette({ open, onClose, jobs, cells, regions, onPoint, onCel
         <Command shouldFilter={false}>
           <CommandInput placeholder={ru.searchPlaceholder} value={search} onValueChange={setSearch} className="pr-12" />
           <CommandList className="p-2">
+            {onAbout && (!q || ru.about.toLowerCase().includes(q)) && <CommandItem value="about" data-testid="palette-about" onSelect={done(onAbout)}><Info />{ru.about}</CommandItem>}
             {onLead && (!q || ru.leadCta.toLowerCase().includes(q)) && <CommandItem value="lead" data-testid="palette-lead" onSelect={() => { setSearch(""); onLead(); }}><Send />{ru.leadCta}</CommandItem>}
             {point && (
               <CommandItem value="point" onSelect={done(() => onPoint(point))}>

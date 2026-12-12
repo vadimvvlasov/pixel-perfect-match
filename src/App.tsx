@@ -19,6 +19,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { CalcView } from "@/components/views/CalcView";
 import { CatalogView } from "@/components/views/CatalogView";
 import { DetailView } from "@/components/views/DetailView";
+import { AboutView } from "@/components/views/AboutView";
 import { JobsView } from "@/components/views/JobsView";
 import { INTERVALS_ENABLED } from "@/config";
 import { defaultVariant } from "@/components/VariantPicker";
@@ -54,7 +55,7 @@ export function App() {
 }
 
 /** The mock backend's scenario, for the "MOCK · <scenario>" pill; null with the real backend. */
-const mockScenario = () => (import.meta.env.VITE_API_MODE === "mock" ? (new URLSearchParams(location.search).get("scenario") ?? "default") : null);
+const mockScenario = () => (import.meta.env.VITE_API_MODE === "mock" ? (new URLSearchParams(location.search).get("scenario") ?? (location.pathname === "/demo" ? "guest" : "default")) : null);
 
 function FieldsApp() {
   const api = useApi();
@@ -97,7 +98,10 @@ function FieldsApp() {
   const [tab, setTab] = useState<PanelTab>(() => linked.tab ?? storedTab());
   // the followed job or the shown result as a screen over the tabs; a tab chosen puts it away (the result stays drawn)
   const [detail, setDetail] = useState(false);
+  const [about, setAbout] = useState(linked.about === true);
+  const openAbout = useCallback(() => { setAbout(true); setModal(null); setCollapsed(false); setSnap("full"); }, []);
   const openTab = useCallback((t: PanelTab) => {
+    setAbout(false);
     setTab(t);
     storeTab(t);
     setDetail(false);
@@ -126,7 +130,7 @@ function FieldsApp() {
   const areaGeometry = area?.region?.geometry ?? null;
   useEffect(() => map.current?.showRegion(areaGeometry), [areaGeometry]);
   const current = job.data ?? null;
-  const detailOpen = detail && (current !== null || shown !== null);
+  const detailOpen = !about && detail && (current !== null || shown !== null);
   const detailShown = useRef(false);
   detailShown.current = detailOpen;
   useEffect(() => {
@@ -140,8 +144,8 @@ function FieldsApp() {
   useEffect(() => {
     if (!guest || guestHome.current) return;
     guestHome.current = true;
-    if (linked.result) {
-      if (tab === "jobs") {
+    if (linked.result || linked.about) {
+      if (linked.about || tab === "jobs") {
         setTab("catalog"); // the route effect keeps the shared result; only the hidden tab under it changes
         storeTab("catalog");
       }
@@ -283,6 +287,7 @@ function FieldsApp() {
 
   /** «← Назад» or Esc: the detail view closes, its job is no longer followed and its fields leave the map. */
   function back() {
+    if (about) { setAbout(false); return; }
     setDetail(false);
     setFollowed(null);
     if (shown) {
@@ -414,13 +419,16 @@ function FieldsApp() {
   // The address follows the tab and the job or result shown over it; opening one is a step of the browser's history, so
   // its «Назад» closes it. `address`: what the address shows; `arriving`: a route of the address is being opened, its
   // state is not written back until it is there (a result is fetched first).
-  const route = formatRoute({ tab: guest && tab === "jobs" ? "catalog" : tab, job: detailOpen ? followed?.id : undefined, result: detailOpen ? shown?.id : undefined });
+  const route = formatRoute({ about, tab: guest && tab === "jobs" ? "catalog" : tab, job: detailOpen ? followed?.id : undefined, result: detailOpen ? shown?.id : undefined });
   const address = useRef(location.hash);
   const arriving = useRef(false);
   const goTo = useRef<(r: Route) => Promise<void>>(async () => {});
   goTo.current = async (r) => {
     arriving.current = true;
     try {
+      setAbout(r.about === true);
+      if (r.about) { setSnap("full"); return; }
+      if (r.lead) openLead();
       if (r.tab) setTab(guest && r.tab === "jobs" ? "catalog" : r.tab);
       if (r.job) {
         const j = await qc.fetchQuery({ queryKey: ["job", r.job], queryFn: () => api.getJob(r.job!) }).catch((e) => {
@@ -436,7 +444,7 @@ function FieldsApp() {
     }
   };
   useEffect(() => {
-    if (linked.job || linked.result) goTo.current(linked);
+    if (linked.about || linked.lead || linked.job || linked.result) goTo.current(linked);
     const onPop = () => {
       address.current = location.hash;
       goTo.current(parseRoute(location.hash));
@@ -455,7 +463,7 @@ function FieldsApp() {
   const escape = useRef<(e: KeyboardEvent) => void>(() => {});
   escape.current = (e) => {
     if (modal) setModal(null);
-    else if (detailOpen && !e.defaultPrevented) back(); // a popover or menu in the card closes itself first
+    else if ((about || detailOpen) && !e.defaultPrevented) back(); // a popover or menu in the card closes itself first
   };
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -497,8 +505,9 @@ function FieldsApp() {
         account={me.data ? accountLine(me.data) : null}
         active={guest ? 0 : activeCount(jobs.data)}
         guest={guest}
-        banner={guest ? <GuestBanner onLead={openLead} sent={leadSent} /> : null}
+        banner={guest ? <GuestBanner onLead={openLead} onAbout={openAbout} sent={leadSent} /> : null}
         onLead={openLead}
+        onAbout={openAbout}
         tabs={auth ? null : { value: tab, onValue: openTab }}
         strip={!auth && !guest && <ActiveJobs jobs={jobs.data} followedId={followed?.id ?? null} onSelect={select} />}
       >
@@ -524,6 +533,7 @@ function FieldsApp() {
           </div>
         ) : (
           <>
+            {about && <AboutView onBack={back} onLead={openLead} />}
             {detailOpen && (
               <DetailView
                 job={
@@ -553,7 +563,7 @@ function FieldsApp() {
                 onHide={current ? () => hideJob(current) : undefined}
               />
             )}
-            <PanelTabPanel value="calc" tab={detailOpen ? null : tab}>
+            <PanelTabPanel value="calc" tab={about || detailOpen ? null : tab}>
               <CalcView
                 point={point}
                 onPoint={place}
@@ -580,7 +590,7 @@ function FieldsApp() {
                 inputRef={pointInput}
               />
             </PanelTabPanel>
-            <PanelTabPanel value="catalog" tab={detailOpen ? null : tab}>
+            <PanelTabPanel value="catalog" tab={about || detailOpen ? null : tab}>
               <CatalogView
                 guest={guest}
                 estimate={{ regions: regions.data, area, onArea: pickArea, variant: catalogShown?.variants.find((v) => v.id === variantId), prices }}
@@ -599,7 +609,7 @@ function FieldsApp() {
               />
             </PanelTabPanel>
             {!guest && (
-              <PanelTabPanel value="jobs" tab={detailOpen ? null : tab}>
+              <PanelTabPanel value="jobs" tab={about || detailOpen ? null : tab}>
                 <JobsView jobs={jobs.data} loading={jobs.isPending} failed={jobs.isError} onRetry={() => jobs.refetch()} onSelect={select} onHide={hideJob} />
               </PanelTabPanel>
             )}
@@ -643,6 +653,7 @@ function FieldsApp() {
         onPlace={(p) => map.current?.fitBox(p.bbox)}
         onJob={select}
         onLead={openLead}
+        onAbout={openAbout}
       />
       {modal === "help" && <ShortcutsDialog onClose={() => setModal(null)} />}
       {modal === "lead" && <LeadDialog point={point} season={leadSeason} region={leadRegion} onSent={() => setLeadSent(true)} onClose={() => setModal(null)} />}

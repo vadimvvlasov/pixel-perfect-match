@@ -38,6 +38,34 @@ async function home() {
 }
 
 describe("Guest demo", () => {
+  it("opens About from the banner, account and palette, and preserves lead prefill", async () => {
+    renderGuest();
+    await home();
+    await userEvent.click(screen.getByTestId("banner-about"));
+    expect(screen.getByTestId("about-view")).toBeVisible();
+    expect(location.hash).toBe("#about");
+    await userEvent.click(screen.getByTestId("about-back"));
+    await userEvent.click(screen.getByTestId("account-menu"));
+    await userEvent.click(screen.getByTestId("account-about"));
+    expect(screen.getByTestId("about-view")).toBeVisible();
+    await userEvent.click(screen.getByTestId("about-back"));
+    await userEvent.keyboard("{Control>}k{/Control}");
+    await userEvent.click(screen.getByTestId("palette-about"));
+    expect(screen.getByTestId("about-view")).toBeVisible();
+    await userEvent.click(screen.getByTestId("about-lead"));
+    expect(screen.getByTestId("lead-dialog")).toBeVisible();
+    expect(screen.getByTestId("lead-context")).toHaveTextContent(String(lastSeason("north")));
+  });
+
+  it("opens a direct About link and the entry page lead link", async () => {
+    location.hash = "#about";
+    renderGuest();
+    await home();
+    expect(screen.getByTestId("about-view")).toBeVisible();
+    await userEvent.click(screen.getByTestId("about-back"));
+    await act(async () => { location.hash = "#lead"; window.dispatchEvent(new PopStateEvent("popstate")); });
+    expect(await screen.findByTestId("lead-dialog")).toBeVisible();
+  });
   it("opens the six-cell, three-method showcase on the home tab and fits it on the map", async () => {
     const api = renderGuest();
     await home();

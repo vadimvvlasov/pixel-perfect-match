@@ -14,7 +14,7 @@ function storedCollapsed(): boolean {
 }
 
 /** A slim explanation of the public demo; folding it is remembered in this browser. */
-export function GuestBanner({ onLead, sent = false }: { onLead(): void; sent?: boolean }) {
+export function GuestBanner({ onLead, onAbout, sent = false }: { onLead(): void; onAbout?(): void; sent?: boolean }) {
   const [collapsed, setCollapsed] = useState(storedCollapsed);
   const store = (value: boolean) => {
     setCollapsed(value);
@@ -39,6 +39,7 @@ export function GuestBanner({ onLead, sent = false }: { onLead(): void; sent?: b
         <Button variant="secondary" size="sm" onClick={onLead}>
           {ru.leadCta}
         </Button>
+        {onAbout && <Button variant="ghost" size="sm" onClick={onAbout} data-testid="banner-about">{ru.about}</Button>}
         <Button variant="ghost" size="icon" className="guest-banner-fold" aria-label={ru.guestBannerCollapse} title={ru.guestBannerCollapse} data-testid="guest-banner-collapse" onClick={() => store(true)}>
           <ChevronUp />
         </Button>

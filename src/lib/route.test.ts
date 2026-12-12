@@ -2,6 +2,13 @@ import { describe, expect, it } from "vitest";
 import { detailOf, formatRoute, parseRoute } from "./route";
 
 describe("route", () => {
+  it("opens About and the entry page lead link from the hash", () => {
+    expect(parseRoute("#about")).toEqual({ about: true });
+    expect(formatRoute({ about: true, tab: "catalog" })).toBe("#about");
+    expect(detailOf("#about")).toBe("about");
+    expect(parseRoute("#lead")).toEqual({ lead: true });
+    expect(formatRoute({ lead: true })).toBe("#lead");
+  });
   it("reads the tab, the job and the result of the hash", () => {
     expect(parseRoute("#tab=jobs&job=12&result=34")).toEqual({ tab: "jobs", job: 12, result: 34 });
     expect(parseRoute("#result=7")).toEqual({ result: 7 });

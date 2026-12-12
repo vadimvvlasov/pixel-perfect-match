@@ -55,3 +55,6 @@ diffs of the same files, so keep the file layout and names.
   (`variant` is shadcn's style prop). The UI calls it «Способ расчёта».
 - Pure logic lives in `src/lib/` with unit tests next to it (`npm test`); keep them passing.
 - Share lead schemas between the form and mock service boundary so validation rules cannot diverge; consent and honeypot remain form-only, preserving the API contract.
+
+- Keep EntryPage stateless and server-renderable with native links, disclosure and POST key form, so its markup can be copied to the owner’s Worker.
+- Preview the public demo at /demo using the existing app and guest mock; About stays in hash navigation rather than becoming an app route.

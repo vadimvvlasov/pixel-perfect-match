@@ -1,4 +1,4 @@
-import { KeyRound, LogOut, Send, UserRound } from "lucide-react";
+import { Info, KeyRound, LogOut, Send, UserRound } from "lucide-react";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -11,10 +11,11 @@ export interface AccountMenuProps {
   account: string | null;
   guest?: boolean;
   onLead?(): void;
+  onAbout?(): void;
 }
 
 /** The avatar in the panel's header; a click shows who is signed in, their limits, the version deployed and «Выйти». */
-export function AccountMenu({ email, account, guest = false, onLead }: AccountMenuProps) {
+export function AccountMenu({ email, account, guest = false, onLead, onAbout }: AccountMenuProps) {
   const [open, setOpen] = useState(false);
   return (
     <Popover open={open} onOpenChange={setOpen}>
@@ -24,6 +25,7 @@ export function AccountMenu({ email, account, guest = false, onLead }: AccountMe
         </Button>
       </PopoverTrigger>
       <PopoverContent align="end" className="account-popover">
+        {onAbout && <Button variant="ghost" onClick={() => { setOpen(false); onAbout(); }} data-testid="account-about"><Info />{ru.about}</Button>}
         {onLead && <Button variant="ghost" onClick={() => { setOpen(false); onLead(); }} data-testid="account-lead"><Send />{ru.leadCta}</Button>}
         {guest ? (
           <>

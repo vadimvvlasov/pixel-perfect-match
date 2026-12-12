@@ -2135,6 +2135,7 @@ kbd {
 /* The public demo: an invitation, never a wall of disabled or broken controls. */
 .guest-banner {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 12px;
   margin: 12px 16px 0;
@@ -2145,6 +2146,7 @@ kbd {
 }
 .guest-banner p {
   flex: 1;
+  min-width: 180px;
   margin: 0;
   color: var(--muted-foreground);
   font-size: 11px;
@@ -2152,6 +2154,7 @@ kbd {
 }
 .guest-banner-actions {
   display: flex;
+  margin-left: auto;
   align-items: center;
   gap: 2px;
   flex: none;
@@ -2332,4 +2335,77 @@ kbd {
   .side-panel.snap-peek .guest-banner-collapsed {
     display: none;
   }
+}
+
+/* Static entry: portable to the owner's /login HTML. */
+:root { --entry-overlay: oklch(0.12 0.004 286 / 0.76); --entry-fade: oklch(0.12 0.004 286 / 0.08); }
+.entry-page { min-height: 100dvh; font-size: 15px; }
+.entry-hero { position: relative; isolation: isolate; min-height: min(850px, 88dvh); display: flex; flex-direction: column; padding: 32px max(32px, calc((100% - 1200px) / 2)); }
+.entry-image { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; z-index: -2; }
+.entry-hero::before { content: ""; position: absolute; inset: 0; z-index: -1; background: linear-gradient(90deg, var(--entry-overlay), var(--entry-fade)), linear-gradient(0deg, var(--entry-overlay), var(--entry-fade) 55%); }
+.entry-header { display: flex; align-items: center; justify-content: space-between; gap: 24px; }
+.entry-brand { display: inline-flex; align-items: center; gap: 12px; font-size: 18px; font-weight: 600; text-decoration: none; color: var(--foreground); }
+.entry-brand svg { color: var(--primary); width: 26px; height: 26px; }
+.entry-key-link { display: inline-flex; gap: 8px; align-items: center; color: var(--foreground); text-decoration: none; font-size: 13px; }
+.entry-key-link svg { width: 16px; }
+.entry-intro { margin: auto 0; padding: 64px 0; max-width: 650px; }
+.entry-intro h1 { font-size: 64px; line-height: 1.08; font-weight: 550; margin: 0 0 24px; text-wrap: balance; }
+.entry-intro p { max-width: 560px; font-size: 18px; line-height: 1.6; margin: 0; }
+.entry-actions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 32px; }
+.entry-actions a { text-decoration: none; min-height: 44px; }
+.entry-facts { display: grid; grid-template-columns: repeat(3, 1fr); max-width: 650px; padding: 24px 0 40px; border-top: 1px solid var(--border); gap: 24px; }
+.entry-facts div, .about-facts div { display: flex; flex-direction: column; gap: 8px; }
+.entry-facts strong { font-family: var(--font-mono); font-size: 32px; font-weight: 500; }
+.entry-facts span { font-size: 13px; }
+.entry-credit { font-size: 10px; text-align: right; padding-bottom: 8px; }
+.entry-uses, .entry-access, .entry-footer { max-width: 1264px; margin: 0 auto; padding: 44px 32px; }
+.entry-uses h2 { font-size: 24px; margin: 0 0 28px; font-weight: 500; }
+.entry-uses > div { display: grid; grid-template-columns: repeat(3, 1fr); gap: 32px; }
+.entry-uses article { display: flex; gap: 16px; align-items: flex-start; }
+.entry-uses article svg { width: 26px; height: 26px; color: var(--primary); flex-shrink: 0; }
+.entry-uses h3 { font-size: 16px; font-weight: 500; line-height: 1.5; margin: 0; max-width: 230px; }
+.entry-access { padding-top: 0; padding-bottom: 32px; }
+.entry-access details { border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); padding: 20px 0; }
+.entry-access summary { cursor: pointer; width: fit-content; min-height: 24px; }
+.entry-access form { max-width: 460px; padding-top: 20px; }
+.entry-access label { display: block; font-size: 13px; margin-bottom: 8px; }
+.entry-access form > div { display: flex; gap: 12px; }
+.entry-access input { min-width: 0; flex: 1; background: var(--secondary); border: 1px solid var(--input); border-radius: 6px; padding: 8px 12px; color: var(--foreground); }
+.entry-key-error { color: var(--destructive); font-size: 13px; margin: 8px 0 0; }
+.entry-footer { padding-top: 0; display: flex; justify-content: space-between; gap: 24px; font-size: 13px; color: var(--muted-foreground); }
+.entry-footer nav { display: flex; flex-wrap: wrap; gap: 24px; }
+.entry-footer a { color: var(--muted-foreground); text-decoration: none; }
+.entry-footer a:hover, .entry-key-link:hover { color: var(--primary); }
+.about-view { padding: 16px; line-height: 1.65; }
+.about-view h3 { font-size: 14px; font-weight: 600; margin: 26px 0 10px; }
+.about-view .about-offer { font-size: 23px; line-height: 1.3; margin-top: 20px; font-weight: 500; }
+.about-view p { color: var(--muted-foreground); margin: 10px 0; }
+.about-facts { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; border-block: 1px solid var(--border); padding: 20px 0; margin: 24px 0; }
+.about-facts strong { font-family: var(--font-mono); font-size: 24px; color: var(--foreground); }
+.about-facts span { font-size: 11px; color: var(--muted-foreground); }
+.about-uses { padding-left: 18px; color: var(--muted-foreground); }
+.about-steps { list-style: none; padding: 0; counter-reset: step; display: flex; flex-direction: column; gap: 20px; }
+.about-steps li { display: flex; align-items: flex-start; gap: 12px; color: var(--muted-foreground); }
+.about-steps svg { flex-shrink: 0; width: 20px; height: 20px; margin-top: 3px; color: var(--primary); }
+.about-steps strong { color: var(--foreground); }
+.about-stack { border-top: 1px solid var(--border); padding-top: 20px; font-size: 11px; }
+.about-view footer { padding-top: 12px; }
+@media (max-width: 640px) {
+  .entry-hero { min-height: 88dvh; padding: 24px; }
+  .entry-brand { font-size: 15px; gap: 8px; }
+  .entry-header { gap: 12px; }
+  .entry-key-link { font-size: 11px; gap: 4px; }
+  .entry-intro { padding: 56px 0 36px; }
+  .entry-intro h1 { font-size: 40px; }
+  .entry-intro p { font-size: 15px; }
+  .entry-actions { gap: 10px; margin-top: 24px; }
+  .entry-actions a { padding-inline: 18px; }
+  .entry-facts { gap: 16px; padding-bottom: 24px; }
+  .entry-facts strong { font-size: 26px; }
+  .entry-facts span { font-size: 11px; }
+  .entry-credit { font-size: 9px; text-align: left; }
+  .entry-uses, .entry-access, .entry-footer { padding-inline: 24px; }
+  .entry-uses > div { grid-template-columns: 1fr; gap: 24px; }
+  .entry-footer { flex-direction: column; }
+  .entry-footer nav { gap: 20px; }
 }

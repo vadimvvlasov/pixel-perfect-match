@@ -14,6 +14,6 @@
 
 # D3 Entry page and About
 
-- [ ] Build a static entry page with satellite still, links and native key form.
-- [ ] Add About to hash navigation and all three entry points.
+- [x] Build a static entry page with satellite still, links and native key form.
+- [x] Add About to hash navigation and all three entry points.
 - [ ] Verify no-JS entry, desktop/phone, accessibility and tests.
